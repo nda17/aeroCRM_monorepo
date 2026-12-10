@@ -112,6 +112,14 @@ describe('CRM owner deactivation payment fence', () => {
 });
 
 describe('Billing admin user overview', () => {
+	beforeEach(() => {
+		jest.useFakeTimers({ now: new Date('2026-10-15T00:00:00.000Z') });
+	});
+
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
 	it('returns every owned workspace and safe public payment and entitlement fields in one snapshot', async () => {
 		const userId = 'owner-subject';
 		const workspaceWithoutEntitlement = 'workspace-without-entitlement';
