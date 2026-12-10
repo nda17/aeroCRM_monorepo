@@ -442,7 +442,7 @@ describe('CustomerEditor', () => {
 		fireEvent.blur(name)
 		submitEditor()
 		await waitFor(() => expect(mutateCustomer).toHaveBeenCalledOnce())
-		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields.name).toBe(
+		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields?.name).toBe(
 			'ип Иванов ООО«Ромашка»'
 		)
 	})
@@ -452,7 +452,7 @@ describe('CustomerEditor', () => {
 		fireEvent.change(name, { target: { value: 'ипотека ао' } })
 		submitEditor()
 		await waitFor(() => expect(mutateCustomer).toHaveBeenCalledOnce())
-		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields.name).toBe(
+		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields?.name).toBe(
 			'Ипотека АО'
 		)
 	})
