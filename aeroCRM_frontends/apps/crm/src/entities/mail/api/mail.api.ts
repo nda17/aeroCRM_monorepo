@@ -52,6 +52,21 @@ export const listMailFolders = async (
 			workspaceId
 		)
 	)
+export const listConfiguredMailFolders = async (
+	token: string,
+	workspaceId: string,
+	mailboxId: string
+) =>
+	checked(
+		contract.parseConfiguredMailFolderPage(
+			await read(
+				token,
+				workspaceId,
+				`/mailboxes/${mailboxId}/configured-folders`
+			),
+			workspaceId
+		)
+	)
 export const getMailConnection = async (
 	token: string,
 	workspaceId: string,
@@ -95,14 +110,15 @@ export const listMailboxMessages = async (
 	token: string,
 	workspaceId: string,
 	mailboxId: string,
-	folder: 'INBOX' | 'SENT',
+	folder: string,
 	cursor?: string
 ) => {
+	const isImap = isUuidV4(folder)
 	const result = checked(
 		contract.parseMailMessagePage(
 			await read(token, workspaceId, '/messages', {
 				mailboxId,
-				folder,
+				...(isImap ? { folder: 'IMAP', folderId: folder } : { folder }),
 				...(cursor ? { cursor } : {})
 			}),
 			workspaceId
@@ -112,7 +128,10 @@ export const listMailboxMessages = async (
 		result.items.some(
 			item =>
 				item.mailboxId !== mailboxId ||
-				item.direction !== (folder === 'INBOX' ? 'INBOUND' : 'OUTBOUND')
+				(isImap
+					? item.sourceKind !== 'IMAP'
+					: item.direction !==
+						(folder === 'INBOX' ? 'INBOUND' : 'OUTBOUND'))
 		)
 	)
 		throw invalidContractError()

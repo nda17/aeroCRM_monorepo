@@ -378,7 +378,7 @@ export class MailService {
 	async lockMailbox(
 		a: MailAuthority,
 		id: string,
-		permission: 'send' | 'manage',
+		permission: 'read' | 'send' | 'manage',
 		tx: MailTx
 	) {
 		await tx.$queryRaw`SELECT id FROM crm_customers.mail_mailboxes WHERE workspace_id=${a.customer.workspaceId}::uuid AND id=${id}::uuid FOR UPDATE`;
@@ -631,16 +631,32 @@ export class MailService {
 			const folders = await tx.mailFolder.findMany({
 				where: { workspaceId: m.workspaceId, mailboxId: id, selected: true }
 			});
-			for (const folder of folders) {
-				await this.enqueue(tx, updated, 'LIVE_SYNC', folder.id);
-				await this.enqueue(tx, updated, 'BACKFILL', folder.id);
-			}
+			await this.enqueueFolderSync(tx, updated, folders);
 			return {
 				schemaVersion: 1,
 				workspaceId: m.workspaceId,
 				item: await this.summary(fresh, updated, tx)
 			};
 		});
+	}
+	async configuredFolders(a: MailAuthority, id: string) {
+		this.enabled();
+		const m = await this.mailbox(a, id, 'read');
+		const rows = await this.prisma.mailFolder.findMany({
+			where: {
+				workspaceId: m.workspaceId,
+				mailboxId: id,
+				OR: [{ selected: true }, { mailMessage_folderId: { some: {} } }]
+			},
+			orderBy: { exactPath: 'asc' },
+			select: { id: true, exactPath: true, kind: true, selected: true }
+		});
+		return {
+			schemaVersion: 1,
+			workspaceId: m.workspaceId,
+			items: rows.map(({ exactPath, ...folder }) => ({ ...folder, path: exactPath })),
+			nextCursor: null
+		};
 	}
 	async folders(a: MailAuthority, id: string) {
 		this.enabled();
@@ -655,94 +671,110 @@ export class MailService {
 			'MAIL_SYNC'
 		);
 		await this.mailbox(authority, id);
-		const rows = await this.transport.folders(connection);
+		const rows = (await this.transport.folders(connection)).filter(
+			(row) =>
+				!row.flags.has('\\Noselect') &&
+				!row.flags.has('\\NonExistent') &&
+				!!row.path &&
+				[...row.path].length <= 500 &&
+				/^[^\x00-\x1f\x7f]+$/.test(row.path)
+		);
 		await this.authorization.workflow(
 			m.workspaceId,
 			connection.delegatedSubject,
 			connection.delegatedMembershipId,
 			'MAIL_SYNC'
 		);
-		const selected = await this.prisma.mailFolder.findMany({
-			where: { workspaceId: m.workspaceId, mailboxId: id, selected: true }
-		});
-		if (rows.length > 500)
+		const saved = new Map(
+			(await this.prisma.mailFolder.findMany({
+				where: { workspaceId: m.workspaceId, mailboxId: id },
+				select: { exactPath: true, kind: true, selected: true }
+			})).map((folder) => [folder.exactPath, folder])
+		);
+		const byPath = new Map(rows.map((row) => [row.path, row]));
+		if (byPath.size > 500)
 			throw new BadRequestException({ code: 'crm_mail_folder_limit' });
 		return {
 			schemaVersion: 1,
 			workspaceId: m.workspaceId,
-			items: rows.map((f) => ({
+			items: [...byPath.values()].map((f) => ({
 				path: f.path,
-				name: f.name,
-				kind:
-					f.specialUse === '\\Sent'
+				name: (f.name || f.path).slice(0, 200),
+				kind: saved.get(f.path)?.kind ??
+					(f.specialUse === '\\Sent'
 						? 'SENT'
 						: f.path.toUpperCase() === 'INBOX'
 							? 'INBOX'
-							: null,
-				selected: selected.some((s) => s.exactPath === f.path)
+							: null),
+				selected: saved.get(f.path)?.selected ?? false
 			})),
 			nextCursor: null
 		};
 	}
 	async setFolders(a: MailAuthority, id: string, dto: MailFoldersDto) {
 		this.enabled();
-		await this.mailbox(a, id, 'manage');
+		const current = await this.mailbox(a, id, 'manage');
+		const hash = this.hash(a, 'SELECT_FOLDERS', [id, dto]);
+		const old = await this.receipt(a, dto.commandId, hash);
+		if (old) return old;
+		this.assertVersion(current, dto.expectedVersion);
 		if (
 			dto.folders.length < 1 ||
-			dto.folders.length > 2 ||
-			new Set(dto.folders.map((f) => f.kind)).size !== dto.folders.length ||
+			dto.folders.length > 500 ||
 			new Set(dto.folders.map((f) => f.path)).size !== dto.folders.length
 		)
 			throw new BadRequestException({
 				code: 'crm_mail_folder_selection_invalid'
 			});
-		const available = await this.folders(a, id);
-		if (
-			dto.folders.some(
-				(f) => !available.items.some((row) => row.path === f.path)
-			)
-		)
-			throw new BadRequestException({ code: 'crm_mail_folder_unknown' });
+		const available = new Map(
+			(await this.folders(a, id)).items.map((folder) => [folder.path, folder])
+		);
+		const selections = dto.folders.map((folder) => {
+			const row = available.get(folder.path);
+			if (!row)
+				throw new BadRequestException({ code: 'crm_mail_folder_unknown' });
+			return { path: row.path, kind: folder.kind ?? row.kind ?? 'OTHER' };
+		});
 		return this.command(
 			a,
 			dto,
 			'SELECT_FOLDERS',
-			this.hash(a, 'SELECT_FOLDERS', [id, dto]),
+			hash,
 			async (tx) => {
 				const m = await this.lockMailbox(a, id, 'manage', tx);
 				this.assertVersion(m, dto.expectedVersion);
 				if (!m.enabled)
 					throw new ConflictException({ code: 'crm_mail_disconnected' });
-				await tx.mailFolder.updateMany({
-					where: {
-						workspaceId: dto.workspaceId,
-						mailboxId: id,
-						selected: true
-					},
-					data: { selected: false }
-				});
-				for (const folder of dto.folders) {
-					const f = await tx.mailFolder.upsert({
+				const selected = await tx.$queryRaw<
+					Array<{ id: string; completedAt: Date | null }>
+				>(Prisma.sql`
+					INSERT INTO crm_customers.mail_folders (id, workspace_id, mailbox_id, exact_path, kind, generation)
+					VALUES ${Prisma.join(selections.map(({ path, kind }) =>
+						Prisma.sql`(${randomUUID()}::uuid, ${m.workspaceId}::uuid, ${id}::uuid, ${path}, ${kind}, ${m.generation})`
+					))}
+					ON CONFLICT (workspace_id, mailbox_id, exact_path)
+					DO UPDATE SET kind = EXCLUDED.kind, selected = true
+					RETURNING id, completed_at AS "completedAt"
+				`);
+				const removed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+					UPDATE crm_customers.mail_folders
+					SET selected = false
+					WHERE workspace_id = ${m.workspaceId}::uuid AND mailbox_id = ${id}::uuid
+					  AND selected AND id NOT IN (${Prisma.join(selected.map((folder) => Prisma.sql`${folder.id}::uuid`))})
+					RETURNING id
+				`);
+				if (removed.length)
+					await tx.mailJob.updateMany({
 						where: {
-							workspaceId_mailboxId_exactPath: {
-								workspaceId: dto.workspaceId,
-								mailboxId: id,
-								exactPath: folder.path
-							}
-						},
-						create: {
-							workspaceId: dto.workspaceId,
+							workspaceId: m.workspaceId,
 							mailboxId: id,
-							exactPath: folder.path,
-							kind: folder.kind,
-							selected: true,
-							generation: m.generation
+							kind: { in: ['LIVE_SYNC', 'BACKFILL'] },
+							targetId: { in: removed.map((folder) => folder.id) },
+							state: { in: ['QUEUED', 'RUNNING'] }
 						},
-						update: { kind: folder.kind, selected: true }
+						data: { state: 'CANCELLED', leaseOwner: null, leaseUntil: null }
 					});
-					await this.enqueue(tx, m, 'LIVE_SYNC', f.id);
-					await this.enqueue(tx, m, 'BACKFILL', f.id);
-				}
+				await this.enqueueFolderSync(tx, m, selected);
 				const updated = await tx.mailMailbox.update({
 					where: { id },
 					data: { version: { increment: 1 } }
@@ -754,6 +786,29 @@ export class MailService {
 				};
 			}
 		);
+	}
+	private async enqueueFolderSync(
+		tx: MailTx,
+		m: MailMailbox,
+		folders: Array<{ id: string; completedAt: Date | null }>
+	) {
+		const jobs = folders.flatMap(({ id, completedAt }) =>
+			(completedAt ? ['LIVE_SYNC'] : ['LIVE_SYNC', 'BACKFILL']).map(
+				(kind) => Prisma.sql`(
+					${randomUUID()}::uuid, ${m.workspaceId}::uuid, ${m.id}::uuid, ${m.generation},
+					${kind}, ${id}::uuid, ${`${m.id}:${m.generation}:${kind}:${id}`}, 'QUEUED'
+				)`
+			)
+		);
+		if (!jobs.length) return;
+		await tx.$executeRaw(Prisma.sql`
+			INSERT INTO crm_customers.mail_jobs (id, workspace_id, mailbox_id, generation, kind, target_id, work_key, state)
+			VALUES ${Prisma.join(jobs)}
+			ON CONFLICT (work_key) DO UPDATE
+			SET state = 'QUEUED', due_at = statement_timestamp(), lease_owner = NULL,
+				lease_until = NULL, safe_error_code = NULL, attempts = 0
+			WHERE mail_jobs.state NOT IN ('QUEUED', 'RUNNING')
+		`);
 	}
 	async enqueue(
 		tx: MailTx,
@@ -893,10 +948,7 @@ export class MailService {
 						selected: true
 					}
 				});
-				for (const folder of folders) {
-					await this.enqueue(tx, updated, 'LIVE_SYNC', folder.id);
-					await this.enqueue(tx, updated, 'BACKFILL', folder.id);
-				}
+				await this.enqueueFolderSync(tx, updated, folders);
 				return {
 					schemaVersion: 1,
 					workspaceId: dto.workspaceId,
@@ -1040,7 +1092,14 @@ export class MailService {
 					Array<{ id: string; source_kind: string; created_at: Date }>
 				>(Prisma.sql`
  SELECT id,source_kind,created_at FROM (
-  SELECT m.id,'IMAP'::text AS source_kind,m.created_at FROM crm_customers.mail_messages m WHERE m.workspace_id=${a.customer.workspaceId}::uuid AND m.mailbox_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))}) AND EXISTS (SELECT 1 FROM crm_customers.mail_contact_links l WHERE l.workspace_id=m.workspace_id AND l.message_id=m.id AND l.contact_id=${contactId}::uuid AND l.state='LINKED')
+  SELECT copies.id,'IMAP'::text AS source_kind,copies.created_at FROM (
+   SELECT DISTINCT ON (m.mailbox_id,m.direction,COALESCE(m.provider_message_key,m.id::text)) m.id,m.created_at
+   FROM crm_customers.mail_messages m
+   WHERE m.workspace_id=${a.customer.workspaceId}::uuid
+   AND m.mailbox_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+   AND EXISTS (SELECT 1 FROM crm_customers.mail_contact_links l WHERE l.workspace_id=m.workspace_id AND l.message_id=m.id AND l.contact_id=${contactId}::uuid AND l.state='LINKED')
+   ORDER BY m.mailbox_id,m.direction,COALESCE(m.provider_message_key,m.id::text),m.created_at,m.id
+  ) copies
   UNION ALL SELECT s.id,'CRM_SEND'::text AS source_kind,s.created_at FROM crm_customers.mail_send_intents s WHERE s.workspace_id=${a.customer.workspaceId}::uuid AND s.contact_id=${contactId}::uuid AND s.mailbox_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
  ) visible WHERE ${cursor ? Prisma.sql`(created_at,id)<(${cursor.createdAt},${cursor.id}::uuid)` : Prisma.sql`TRUE`} ORDER BY created_at DESC,id DESC LIMIT ${limit + 1}`)
 			: [];
@@ -1073,7 +1132,12 @@ export class MailService {
 	}
 	async messages(a: MailAuthority, query: MailMessagesQuery) {
 		this.enabled();
-		const filter = `workspace:${query.folder}:${query.mailboxId || '-'}`;
+		const isImap = query.folder === 'IMAP';
+		if ((isImap && (!query.mailboxId || !query.folderId)) || (!isImap && query.folderId))
+			throw new BadRequestException({ code: 'crm_mail_folder_selection_invalid' });
+		const filter = isImap
+			? `workspace:IMAP:${query.mailboxId}:${query.folderId}`
+			: `workspace:${query.folder}:${query.mailboxId || '-'}`;
 		const cursor = this.parseCursor(a, filter, query.cursor);
 		const limit = query.limit || 50;
 		return this.prisma.$transaction(
@@ -1083,6 +1147,14 @@ export class MailService {
 					await this.mailbox(a, query.mailboxId, 'read', tx);
 					mailboxIds.splice(0, mailboxIds.length, query.mailboxId);
 				}
+				if (isImap && !(await tx.mailFolder.findFirst({
+					where: {
+						workspaceId: a.customer.workspaceId,
+						mailboxId: query.mailboxId,
+						id: query.folderId
+					},
+					select: { id: true }
+				}))) throw new NotFoundException();
 				const before = cursor
 					? {
 							OR: [
@@ -1102,7 +1174,12 @@ export class MailService {
 							AND: [
 								binding,
 								{
-									direction: query.folder === 'INBOX' ? 'INBOUND' : 'OUTBOUND',
+									...(isImap
+										? { folderId: query.folderId }
+										: {
+												direction: query.folder === 'INBOX' ? 'INBOUND' : 'OUTBOUND',
+												folder: { kind: { not: 'OTHER' } }
+											}),
 									OR: [
 										{ mailbox: { kind: 'SHARED' } },
 										{

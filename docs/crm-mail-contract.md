@@ -81,8 +81,8 @@ connection, message, contact и attachment — составные FK вмест�
 | `mail_connections` | id, workspaceId, delegatedSubject, delegatedMembershipId, imapHost/Port/Security/Username, smtpHost/Port/Security/Username, encryptedSecret/keyId, state=`PENDING/ACTIVE/REAUTH_REQUIRED/DISCONNECTED`, generation, version; секрет содержит password/smtpPassword, без provider/OAuth полей; транспортный username отдельно от mailbox address |
 | `mail_mailboxes` | id, workspaceId, connectionId, kind=`PERSONAL/SHARED`, ownerSubject/ownerMembershipId для PERSONAL, canonicalAddress, displayName, enabled, generation, version, disconnectedAt; UNIQUE(workspaceId, canonicalAddress), address не выводится автоматически из транспортного username |
 | `mail_mailbox_grants` | workspaceId, mailboxId, subject, membershipId, canRead/canSend/canManage, revokedAt; UNIQUE(workspaceId, mailboxId, subject, membershipId) |
-| `mail_folders` | id, workspaceId, mailboxId, exactPath, kind=`INBOX/SENT`, selected, uidValidity bigint, liveLastUid bigint, backfillLastUid bigint, backfillUpperUid bigint, importStartedAt/cutoff/completedAt, generation; UNIQUE(workspaceId, mailboxId, exactPath) |
-| `mail_messages` | id, workspaceId, mailboxId, folderId, folderGeneration, uidValidity/uid, direction, messageId(nullable), inReplyTo/references, from/to/cc/bcc, subject, sentAt/receivedAt, bounded plainText, bodyStatus, sourceHash, createdAt; UNIQUE(workspaceId, folderId, folderGeneration, uidValidity, uid). Поля источника неизменяемы |
+| `mail_folders` | id, workspaceId, mailboxId, exactPath, kind=`INBOX/SENT/OTHER`, selected, uidValidity bigint, liveLastUid bigint, backfillLastUid bigint, backfillUpperUid bigint, importStartedAt/cutoff/completedAt, generation; UNIQUE(workspaceId, mailboxId, exactPath) |
+| `mail_messages` | id, workspaceId, mailboxId, folderId, folderGeneration, uidValidity/uid, direction, messageId(nullable), inReplyTo/references, from/to/cc/bcc, subject, sentAt/receivedAt, bounded plainText, bodyStatus, sourceHash, providerMessageKey, createdAt; UNIQUE(workspaceId, folderId, folderGeneration, uidValidity, uid). Поля источника неизменяемы |
 | `mail_contact_links` | id, workspaceId, mailboxId, messageId, externalEmail, contactId(nullable), state=`UNMATCHED/AMBIGUOUS/LINKED`, method=`EXACT/MANUAL`, actorSubject, version; UNIQUE(workspaceId, messageId, externalEmail). Хранить источник ручного решения |
 | `mail_attachments` | id, workspaceId, mailboxId, messageId/contactId(nullable), uploadActor/membershipId(nullable), sourcePart(nullable), safeFileName, declared/detected MIME, byteSize, sha256, privateObjectKey, state=`DEFERRED/UPLOADING/QUARANTINED/VALIDATED/REJECTED/UNAVAILABLE`, validationVersion, expiresAt; неизменяемые bytes/hash после VALIDATED |
 | `mail_send_intents` | id, workspaceId, mailboxId, contactId(nullable), scopeMessageId(nullable, composite FK к mail_messages), actorSubject/membershipId, commandId UNIQUE, requestHash, mailboxGeneration, immutable recipients/subject/text/html(nullable)/replySource/attachmentIds, messageId UNIQUE, immutable MIME objectKey/hash, state, dispatchAdmittedAt, accepted/rejected recipients, safeErrorCode, version, createdAt/settledAt |
@@ -90,10 +90,39 @@ connection, message, contact и attachment — составные FK вмест�
 | `mail_commands` | commandId PK, workspaceId, actorSubject, requestHash, response JSON, createdAt; SELECT/INSERT only; не хранить plaintext credentials в response/hash input snapshot |
 | `mail_audit` | id, workspaceId, mailboxId, actorSubject, action, entityId, commandId, occurredAt, safe metadata; SELECT/INSERT only; без bodies/addresses/secrets в operational logs |
 
-Не объединять письма разных ящиков по Message-ID. Первая версия показывает
-каждую импортированную копию с её provenance; возможная визуальная группировка
-производится только после ACL. Не добавлять почтовые тела в CustomerActivity.
+Каждая IMAP-копия сохраняется с исходной папкой и идентификаторами IMAP.
+В карточке контакта после ACL копии одного ящика и направления
+группируются по устойчивому идентификатору почтового сервера (IMAP OBJECTID
+или Gmail X-GM-MSGID), если сервер предоставил его при импорте. Для пагинации
+используется первая видимая сохранённая копия. Письма из разных ящиков,
+исторические записи без идентификатора и совпадения только по Message-ID
+отображаются отдельно. Почтовые тела в CustomerActivity не передаются.
 Отдельная таблица получателей допустима вместо bounded JSON; внешний DTO тот же.
+
+## Подключение и выбор папок
+
+В CRM откройте «Настройки → Почта → Подключить ящик». Введите полный адрес
+ящика. Если отдельные логины не заполнены, CRM использует этот адрес для IMAP
+и SMTP. Для всех трёх примеров выберите TLS на портах 993 и 465.
+
+| Почта | IMAP | SMTP | Подготовка |
+|---|---|---|---|
+| Mail.ru | `imap.mail.ru:993` | `smtp.mail.ru:465` | Разрешите IMAP/SMTP в настройках безопасности и создайте пароль для внешнего приложения. [Настройка Mail.ru](https://help.mail.ru/mail/login/mailer/) |
+| Яндекс Почта | `imap.yandex.ru:993` | `smtp.yandex.ru:465` | В «Почтовые программы» включите IMAP и пароли приложений, затем создайте пароль приложения для Почты. [Настройка Яндекса](https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/mail-clients-troubleshooting) |
+| Gmail | `imap.gmail.com:993` | `smtp.gmail.com:465` | Включите 2-Step Verification. Создайте пароль приложения, если это разрешено политикой аккаунта. Подключение через форму доступно для аккаунтов, принимающих такой пароль по IMAP и SMTP. [Серверы Gmail](https://developers.google.com/workspace/gmail/imap/imap-smtp?hl=en) · [Пароли приложений](https://support.google.com/accounts/answer/185833?hl=ru) |
+
+После проверки соединения откройте «Папки и импорт». Отметьте нужные
+папки или нажмите «Выбрать все». Выбор применяется к текущему списку
+доступных папок конкретного ящика. Для добавленной позже папки настройку
+сохраняют повторно. В Gmail включите «Показывать в IMAP» для нужных
+ярлыков. [Настройка ярлыков Gmail](https://support.google.com/a/users/answer/11339703?hl=en)
+
+Сохраните выбор. У каждой новой папки CRM импортирует последние 90 дней
+и затем получает новые письма. Для уже синхронизируемых папок сохраняются
+курсоры. Снятие отметки останавливает импорт, а сохранённую переписку можно
+открыть через «Почта → Папки на почтовом сервере». В Gmail одно письмо может
+отображаться в нескольких папках по своим ярлыкам. Время фонового обхода
+зависит от количества папок и ответа почтового сервера.
 
 ## Public API и точные формы
 
@@ -122,11 +151,12 @@ same key/different input → 409. Неизвестный HTTP результат
 | GET `M/mailboxes/:id/connection` | mailbox manage; `{schemaVersion:1,workspaceId,item:{imap:MailTransport,smtp:MailTransport}}`, без паролей и ciphertext |
 | PUT `M/mailboxes/:id/connection` | `ReconnectMail` ниже; probe, fresh authority и CAS, → mailbox summary. Сохраняет mailbox id/kind/address/displayName, grants и историю |
 | GET `M/mailboxes/:id/folders` | Только список names/paths/type/selected для конкретного разрешённого mailbox; LIST не является разрешением импортировать всё |
-| PUT `M/mailboxes/:id/folders` | `C+{expectedVersion,folders:[{path,kind:'INBOX'|'SENT'}]}`; 1–2 явно выбранные папки (максимум одна каждого типа), 90-day cutoff фиксируется сервером; → mailbox summary |
+| GET `M/mailboxes/:id/configured-folders` | Выбранные папки и отключённые папки с сохранённой историей. Возвращает `id/path/kind/selected` под правом чтения ящика, без обращения к IMAP. |
+| PUT `M/mailboxes/:id/folders` | `C+{expectedVersion,folders:[{path,kind?}]}`. От 1 до 500 уникальных точных путей из списка IMAP. Тип определяется по предыдущей настройке, INBOX или IMAP special-use Sent, остальные получают тип OTHER. Явный тип прежнего клиента поддерживается. Ответ содержит mailbox summary. |
 | PUT `M/mailboxes/:id/grants` | `C+{expectedVersion,grants:[{subject,membershipId,read,send,manage}]}`; только SHARED, полный CAS набор, max 100; → summary без секретов |
 | POST `M/mailboxes/:id/disconnect` | `C+{expectedVersion}`; revoke delegation, generation++, очистка активных secrets, остановка новых jobs; история остаётся под прежним ACL |
 | GET `M/contacts/:contactId/messages` | scope+mailbox ACL в SQL до paging; фильтры mailboxId/cursor; items summary без body/BCC |
-| GET `M/messages` | workspaceId, обязательный folder=`INBOX/SENT`, optional mailboxId/cursor/limit; mailbox ACL и текущая область контакта применяются в SQL до paging. INBOX — импортированные INBOUND; SENT — импортированные OUTBOUND и CRM_SEND intents. Ответ прежний MailMessagePage без body/BCC |
+| GET `M/messages` | `folder=INBOX/SENT` сохраняет прежние списки и CRM_SEND в SENT. Для отдельной папки передаются `folder=IMAP`, `mailboxId` и `folderId` из настроек ящика. ACL ящика и область контакта применяются до пагинации, курсор связан с конкретной папкой. Ответ MailMessagePage без body/BCC. |
 | GET `M/messages/:id` | Общая политика mailbox/link/intent scope; plainText, from/to/cc, attachment metadata, provenance. Только query `bodyFormat=html` добавляет item.html:string\|null; без query ключ html отсутствует. BCC только исходному actor либо явно обладающему send/read в этом mailbox; не из чужой копии |
 | GET `M/mailboxes/:id/unmatched` | Inbox ручной привязки, mailbox read; не выдаёт чужих кандидатов и их число |
 | GET `M/mailboxes/:mailboxId/unmatched/:messageId` | mailbox read, совпадение mailbox; без LINKED связей → message detail для ручной привязки. Если LINKED связи уже есть, обязательна обычная проверка readableMessage и customer scope. Подготовка и загрузка вложения используют ту же текущую политику источника: без LINKED — mailbox read, со связью — также customerScope |

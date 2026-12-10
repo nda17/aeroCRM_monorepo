@@ -242,6 +242,56 @@ const ConnectionForm = ({
 							readOnly={!!mailbox}
 							onChange={event => set('displayName', event.target.value)}
 						/>
+						<details>
+							<summary>Настройки Mail.ru, Яндекс Почты и Gmail</summary>
+							<p>
+								Во всех трёх случаях выберите TLS, порт 993 для IMAP и 465
+								для SMTP. Логин по умолчанию — полный адрес ящика.
+							</p>
+							<ul>
+								<li>
+									Mail.ru — <code>imap.mail.ru</code> и{' '}
+									<code>smtp.mail.ru</code>. Разрешите доступ по IMAP и
+									SMTP в настройках безопасности и создайте пароль для
+									внешнего приложения.{' '}
+									<a
+										href="https://help.mail.ru/mail/login/mailer/"
+										target="_blank"
+										rel="noreferrer"
+									>
+										Инструкция Mail.ru
+									</a>
+								</li>
+								<li>
+									Яндекс Почта — <code>imap.yandex.ru</code> и{' '}
+									<code>smtp.yandex.ru</code>. В настройках «Почтовые
+									программы» разрешите IMAP и пароли приложений. Создайте
+									пароль приложения для Почты.{' '}
+									<a
+										href="https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/mail-clients-troubleshooting"
+										target="_blank"
+										rel="noreferrer"
+									>
+										Инструкция Яндекса
+									</a>
+								</li>
+								<li>
+									Gmail — <code>imap.gmail.com</code> и{' '}
+									<code>smtp.gmail.com</code>. Включите двухэтапную
+									аутентификацию и используйте пароль приложения, если ваш
+									аккаунт позволяет его создать. Для нужных ярлыков
+									включите «Показывать в IMAP». При обязательном OAuth
+									подключение через эту форму недоступно.{' '}
+									<a
+										href="https://support.google.com/accounts/answer/185833?hl=ru"
+										target="_blank"
+										rel="noreferrer"
+									>
+										Инструкция Google
+									</a>
+								</li>
+							</ul>
+						</details>
 						<div className={styles.grid}>
 							<fieldset className={styles.fieldset}>
 								<legend>Входящая почта — IMAP</legend>

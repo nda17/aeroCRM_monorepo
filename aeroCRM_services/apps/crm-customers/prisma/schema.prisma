@@ -342,11 +342,13 @@ model MailMessage {
   plainText                 String?            @map("plain_text")
   bodyStatus                String             @map("body_status") @db.VarChar(24)
   sourceHash                String?            @map("source_hash") @db.VarChar(64)
+  providerMessageKey        String?            @map("provider_message_key") @db.VarChar(64)
   createdAt                 DateTime           @default(now()) @map("created_at")
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, folderId, folderGeneration, uidValidity, uid], map: "mail_messages_source_uid_key")
   @@index([workspaceId, mailboxId, createdAt, id])
+  @@index([workspaceId, folderId, createdAt, id], map: "mail_messages_folder_created_at_idx")
   @@map("mail_messages")
   @@schema("crm_customers")
 }

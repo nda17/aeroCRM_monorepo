@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Drawer, SelectField, ScreenState } from '@/shared/ui'
+import { Button, Drawer, ScreenState } from '@/shared/ui'
 import { useDirtyForm } from '@/shared/lib/dirty-form'
 import { listMailFolders, mailCommand } from '@/entities/mail/api/mail.api'
 import {
@@ -81,27 +81,30 @@ const FolderForm = ({
 	onSaved: () => void
 }) => {
 	const context = useMailContext()
-	const [baseline] = useState(() => ({
-		inbox:
-			folders.find(folder => folder.selected && folder.kind === 'INBOX')
-				?.path ?? '',
-		sent:
-			folders.find(folder => folder.selected && folder.kind === 'SENT')
-				?.path ?? ''
-	}))
+	const [baseline] = useState(
+		() =>
+			new Set(
+				folders
+					.filter(folder => folder.selected)
+					.map(folder => folder.path)
+			)
+	)
 	const [selected, setSelected] = useState(baseline)
 	const [saved, setSaved] = useState(false)
+	const visibleSelection = folders.filter(folder =>
+		selected.has(folder.path)
+	)
+	const dirty =
+		selected.size !== baseline.size ||
+		[...selected].some(path => !baseline.has(path))
 	const form = useDirtyForm({
-		dirty: !saved && JSON.stringify(selected) !== JSON.stringify(baseline),
+		dirty: !saved && dirty,
 		label: 'Папки почты'
 	})
 	const build = () => ({
 		...newMailCommand(context.workspace.workspaceId),
 		expectedVersion: mailbox.version,
-		folders: [
-			...(selected.inbox ? [{ path: selected.inbox, kind: 'INBOX' }] : []),
-			...(selected.sent ? [{ path: selected.sent, kind: 'SENT' }] : [])
-		]
+		folders: visibleSelection.map(({ path }) => ({ path }))
 	})
 	const command = useMailCommand(
 		context,
@@ -121,7 +124,11 @@ const FolderForm = ({
 			onSaved()
 		}
 	)
-	const duplicate = !!selected.inbox && selected.inbox === selected.sent
+	const canSave =
+		command.enabled &&
+		!command.locked &&
+		!stale &&
+		!!visibleSelection.length
 	return (
 		<Drawer
 			isOpen
@@ -133,13 +140,13 @@ const FolderForm = ({
 				className={styles.stack}
 				onSubmit={event => {
 					event.preventDefault()
-					if (!duplicate && !stale) void command.execute(build)
+					if (canSave) void command.execute(build)
 				}}
 			>
 				<p>
-					Выберите папки для переписки с клиентами. Будут загружены письма
-					за последние 90 дней, затем — новые письма. Остальные папки не
-					импортируются.
+					Для новых папок загрузим письма за последние 90 дней, затем будем
+					получать новые письма. После снятия отметки загруженные письма
+					останутся доступны.
 				</p>
 				{stale ? (
 					<div role="alert">
@@ -147,43 +154,65 @@ const FolderForm = ({
 						<Button onClick={retry}>Повторить</Button>
 					</div>
 				) : null}
-				{(['inbox', 'sent'] as const).map(kind => (
-					<SelectField
-						key={kind}
-						label={kind === 'inbox' ? 'Входящие' : 'Отправленные'}
-						disabled={command.locked || stale}
-						value={selected[kind]}
-						onChange={event =>
-							setSelected(previous => ({
-								...previous,
-								[kind]: event.target.value
-							}))
-						}
-					>
-						<option value="">Не импортировать</option>
-						{folders.map(folder => (
-							<option key={folder.path} value={folder.path}>
-								{folder.name}
-							</option>
-						))}
-					</SelectField>
-				))}
-				{duplicate ? (
-					<p role="alert">
-						Для входящих и отправленных выберите разные папки.
-					</p>
-				) : null}
+				{folders.length ? (
+					<>
+						<div className={styles.actions}>
+							<Button
+								type="button"
+								variant="secondary"
+								disabled={
+									stale ||
+									command.locked ||
+									visibleSelection.length === folders.length
+								}
+								onClick={() =>
+									setSelected(new Set(folders.map(folder => folder.path)))
+								}
+							>
+								Выбрать все
+							</Button>
+							<Button
+								type="button"
+								variant="secondary"
+								disabled={
+									stale || command.locked || !visibleSelection.length
+								}
+								onClick={() => setSelected(new Set())}
+							>
+								Снять все отметки
+							</Button>
+						</div>
+						<div
+							className={styles.stack}
+							role="group"
+							aria-label="Папки для импорта"
+						>
+							{folders.map(folder => (
+								<label key={folder.path} title={folder.path}>
+									<input
+										type="checkbox"
+										disabled={command.locked || stale}
+										checked={selected.has(folder.path)}
+										onChange={event => {
+											const checked = event.target.checked
+											setSelected(previous => {
+												const next = new Set(previous)
+												if (checked) next.add(folder.path)
+												else next.delete(folder.path)
+												return next
+											})
+										}}
+									/>{' '}
+									{folder.path}
+								</label>
+							))}
+						</div>
+					</>
+				) : (
+					<p>Почтовый сервер не предоставил папки для импорта.</p>
+				)}
 				<MailCommandNotice command={command} />
-				<Button
-					type="submit"
-					disabled={
-						!command.enabled ||
-						command.locked ||
-						stale ||
-						duplicate ||
-						(!selected.inbox && !selected.sent)
-					}
-				>
+				<Button type="submit" disabled={!canSave}>
 					Сохранить и начать импорт
 				</Button>
 			</form>

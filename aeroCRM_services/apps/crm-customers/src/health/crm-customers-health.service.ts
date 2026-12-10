@@ -44,6 +44,8 @@ export class CrmCustomersHealthService {
 			await this.prisma
 				.$queryRaw`SELECT id, workspace_id, transport, encrypted_secret, generation FROM crm_customers.mail_connections LIMIT 0`;
 			await this.prisma
+				.$queryRaw`SELECT id, folder_id, provider_message_key FROM crm_customers.mail_messages LIMIT 0`;
+			await this.prisma
 				.$queryRaw`SELECT id, workspace_id, state, dispatch_admitted_at, mime_hash, request_hash_key_id FROM crm_customers.mail_send_intents LIMIT 0`;
 			await this.prisma
 				.$queryRaw`SELECT id, workspace_id, state, lease_version, lease_until FROM crm_customers.mail_jobs LIMIT 0`;

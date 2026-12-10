@@ -205,6 +205,16 @@ export class MailController {
 			id
 		);
 	}
+	@Get('mailboxes/:id/configured-folders') async configuredFolders(
+		@Headers('authorization') token: string | undefined,
+		@Query() query: MailQueryDto,
+		@Param('id', new ParseUUIDPipe({ version: '4' })) id: string
+	) {
+		return this.mail.configuredFolders(
+			await this.mail.authority(token, query.workspaceId),
+			id
+		);
+	}
 	@Put('mailboxes/:id/folders') async setFolders(
 		@Headers('authorization') token: string | undefined,
 		@Headers('idempotency-key') key: string | undefined,

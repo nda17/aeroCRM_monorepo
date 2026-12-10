@@ -382,6 +382,7 @@ beforeEach(() => {
 		const url = config.url ?? ''
 		if (url.endsWith('/capabilities')) return capabilities as never
 		if (url.endsWith('/mailboxes')) return mailPage([mailbox]) as never
+		if (url.endsWith('/configured-folders')) return mailPage([]) as never
 		if (url.endsWith('/messages')) return mailPage([]) as never
 		if (url.endsWith(`/messages/${messageId}`))
 			return success({ ...detail, html: null }) as never
@@ -604,9 +605,7 @@ describe('mail UI workflows', () => {
 		fireEvent.click(
 			await screen.findByRole('button', { name: 'Папки и импорт' })
 		)
-		fireEvent.change(await screen.findByLabelText('Входящие'), {
-			target: { value: 'INBOX' }
-		})
+		fireEvent.click(await screen.findByRole('checkbox', { name: 'INBOX' }))
 		fireEvent.click(
 			screen.getByRole('button', { name: 'Сохранить и начать импорт' })
 		)
@@ -617,7 +616,7 @@ describe('mail UI workflows', () => {
 		)?.[0]
 		expect(first?.data).toMatchObject({
 			expectedVersion: 7,
-			folders: [{ path: 'INBOX', kind: 'INBOX' }]
+			folders: [{ path: 'INBOX' }]
 		})
 		expect(first?.headers?.['Idempotency-Key']).toBe(
 			(first?.data as { commandId: string }).commandId
@@ -737,7 +736,9 @@ describe('mail UI workflows', () => {
 							name: 'Входящие',
 							kind: 'INBOX',
 							selected: false
-						}
+						},
+						{ path: 'Projects/A', name: 'A', kind: null, selected: true },
+						{ path: 'Projects/B', name: 'B', kind: null, selected: false }
 					],
 					nextCursor: null
 				} as never
@@ -776,9 +777,17 @@ describe('mail UI workflows', () => {
 		await screen.findByRole('button', {
 			name: 'Сохранить и начать импорт'
 		})
-		fireEvent.change(await screen.findByLabelText('Входящие'), {
-			target: { value: 'INBOX' }
-		})
+		const existing = await screen.findByRole<HTMLInputElement>(
+			'checkbox',
+			{ name: 'Projects/A' }
+		)
+		expect(existing.checked).toBe(true)
+		fireEvent.click(screen.getByRole('button', { name: 'Выбрать все' }))
+		for (const name of ['INBOX', 'Projects/A', 'Projects/B'])
+			expect(
+				screen.getByRole<HTMLInputElement>('checkbox', { name }).checked
+			).toBe(true)
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Projects/B' }))
 		fireEvent.click(
 			screen.getByRole('button', { name: 'Сохранить и начать импорт' })
 		)
@@ -787,7 +796,10 @@ describe('mail UI workflows', () => {
 				expect.objectContaining({
 					method: 'PUT',
 					url: `/crm/customers/mail/mailboxes/${mailboxId}/folders`,
-					data: expect.objectContaining({ expectedVersion: 12 })
+					data: expect.objectContaining({
+						expectedVersion: 12,
+						folders: [{ path: 'INBOX' }, { path: 'Projects/A' }]
+					})
 				})
 			)
 		)
@@ -1914,6 +1926,43 @@ describe('standalone mail workspace', () => {
 			else expect(sent).not.toHaveProperty('html')
 		}
 	)
+	it('opens a server folder by ID and exposes history after deselection', async () => {
+		const folderId = 'c5696465-08a1-44fe-8069-5cef81de1514'
+		request.mockImplementation(async config => {
+			const url = config.url ?? ''
+			if (url.endsWith('/capabilities')) return capabilities as never
+			if (url.endsWith('/mailboxes')) return mailPage([mailbox]) as never
+			if (url.endsWith(`/mailboxes/${mailboxId}/configured-folders`))
+				return mailPage([
+					{
+						id: folderId,
+						path: 'Projects/A',
+						kind: 'OTHER',
+						selected: false
+					}
+				]) as never
+			if (url.endsWith('/messages')) return mailPage([]) as never
+			throw new Error(
+				`Unexpected mail API request: ${config.method} ${url}`
+			)
+		})
+		render(<MailWorkspaceScreen />, { wrapper: Providers })
+		expect(
+			await screen.findByRole('option', { name: 'Projects/A · история' })
+		).toBeTruthy()
+		fireEvent.change(screen.getByLabelText('Папки на почтовом сервере'), {
+			target: { value: folderId }
+		})
+		await waitFor(() =>
+			expect(request).toHaveBeenCalledWith(
+				expect.objectContaining({
+					url: '/crm/customers/mail/messages',
+					params: { folder: 'IMAP', folderId, mailboxId, workspaceId }
+				})
+			)
+		)
+	})
+
 	it('does not request messages until a mailbox is connected and recovers through refresh', async () => {
 		const original = request.getMockImplementation()!
 		let connected = false

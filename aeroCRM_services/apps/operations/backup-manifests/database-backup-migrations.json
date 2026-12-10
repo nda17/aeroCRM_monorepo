@@ -192,7 +192,7 @@
 			]
 		},
 		"crm-customers": {
-			"manifestSha256": "7eac5abe53dd4d8cb87b093db3bdc78ad1cd15d0c46fe9f51979a1c7c0ec66e4",
+			"manifestSha256": "8e80fe6008e7846f16482825c956ff3217fb561e1248c9be3449ccf9df1e6853",
 			"migrations": [
 				{
 					"name": "20260920000000_init_aerocrm",
@@ -233,6 +233,10 @@
 				{
 					"name": "20261016010000_mail_templates",
 					"checksum": "f6715d07c7ffa0de3d03d4adaf8791bd954780dd9033058df6c12b9f1166675e"
+				},
+				{
+					"name": "20261016020000_mail_folders",
+					"checksum": "9fb2bad81dbcd5015f19f57be8b546fb33f78c3dbfe3cb11b56b177d75cf9f29"
 				}
 			]
 		},

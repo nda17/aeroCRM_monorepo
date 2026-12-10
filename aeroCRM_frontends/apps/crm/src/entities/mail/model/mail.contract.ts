@@ -64,7 +64,7 @@ export type MailConnectCommand = {
 	password: string
 	smtpPassword: string | null
 }
-export type MailFolderSelection = { path: string; kind: 'INBOX' | 'SENT' }
+export type MailFolderSelection = { path: string; kind?: MailFolderKind }
 export type MailGrantCommand = MailGrant & { membershipId: string }
 export type MailSendCommand = {
 	schemaVersion: 1
@@ -117,10 +117,18 @@ export type MailMailbox = {
 	safeErrorCode: string | null
 }
 
+export type MailFolderKind = 'INBOX' | 'SENT' | 'OTHER'
+export type ConfiguredMailFolder = {
+	id: string
+	path: string
+	kind: MailFolderKind
+	selected: boolean
+}
+
 export type MailFolder = {
 	path: string
 	name: string
-	kind: 'INBOX' | 'SENT' | null
+	kind: MailFolderKind | null
 	selected: boolean
 }
 
@@ -518,14 +526,29 @@ export const parseMailMailboxResult = (
 const parseFolder = (value: unknown): value is MailFolder =>
 	isRecord(value) &&
 	hasExactKeys(value, ['path', 'name', 'kind', 'selected']) &&
-	nonEmpty(value.path, 512) &&
+	nonEmpty(value.path, 1000) &&
 	nonEmpty(value.name, 200) &&
 	(value.kind === null ||
-		enumValue(value.kind, ['INBOX', 'SENT'] as const)) &&
+		enumValue(value.kind, ['INBOX', 'SENT', 'OTHER'] as const)) &&
 	typeof value.selected === 'boolean'
 
 export const parseMailFolderPage = (value: unknown, workspaceId: string) =>
 	parsePage(value, workspaceId, parseFolder)
+
+const parseConfiguredFolder = (
+	value: unknown
+): value is ConfiguredMailFolder =>
+	isRecord(value) &&
+	hasExactKeys(value, ['id', 'path', 'kind', 'selected']) &&
+	UUID(value.id) &&
+	nonEmpty(value.path, 1000) &&
+	enumValue(value.kind, ['INBOX', 'SENT', 'OTHER'] as const) &&
+	typeof value.selected === 'boolean'
+
+export const parseConfiguredMailFolderPage = (
+	value: unknown,
+	workspaceId: string
+) => parsePage(value, workspaceId, parseConfiguredFolder)
 
 export const parseMailGrants = (value: unknown, workspaceId: string) =>
 	parsePage(value, workspaceId, parseGrant)

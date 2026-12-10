@@ -1917,6 +1917,106 @@ try {
   await assert.rejects(() => runtime.mailSendIntent.update({ where: { id: richReceipt.sendId }, data: { html: "<p>Changed</p>", version: { increment: 1 } } }));
   console.log("HTML mail actual database checks passed: normalization, immutable body, idempotency and opt-in legacy-compatible detail");
 
+  // Select more than two exact paths using the restricted runtime role.
+  // Synthetic LIST excludes a parent that the provider marks as non-selectable.
+  const paths = ["INBOX", "Sent", "Projects/Альфа", "Archive"];
+  let listCalls = 0;
+  const folderMail = new MailService(
+    runtime,
+    { workflow: async () => commandAuthority },
+    new MailConfig(),
+    {
+      folders: async () => {
+        listCalls++;
+        return [
+          ...paths.map((path) => ({ path, name: path, flags: new Set(), specialUse: path === "Sent" ? "\\Sent" : null })),
+          { path: "Projects", name: "Projects", flags: new Set(["\\Noselect"]) },
+        ];
+      },
+    },
+    {},
+  );
+  const initialFolder = await runtime.mailFolder.findUniqueOrThrow({ where: { id: ids.folder } });
+  const forSelection = await runtime.mailMailbox.findUniqueOrThrow({ where: { id: ids.mailbox } });
+  const availableFolders = await folderMail.folders(commandAuthority, ids.mailbox);
+  assert.deepEqual(availableFolders.items.map(({ path }) => path), paths);
+  const selection = {
+    schemaVersion: 1, workspaceId, commandId: randomUUID(), expectedVersion: forSelection.version,
+    folders: paths.map((path) => ({ path })),
+  };
+  await assert.rejects(() => folderMail.setFolders(otherReader, ids.mailbox, selection));
+  await assert.rejects(() => folderMail.setFolders(commandAuthority, ids.mailbox, {
+    ...selection,
+    folders: [{ path: "Projects" }],
+  }));
+  const selectedFolderReceipt = await folderMail.setFolders(commandAuthority, ids.mailbox, selection);
+  const callsAfterSave = listCalls;
+  assert.deepEqual(await folderMail.setFolders(commandAuthority, ids.mailbox, selection), selectedFolderReceipt);
+  assert.equal(listCalls, callsAfterSave, "a completed selection retries without opening IMAP");
+  const configured = await folderMail.configuredFolders(otherReader, ids.mailbox);
+  assert.equal(configured.items.length, paths.length);
+  assert(configured.items.every(({ selected }) => selected));
+  assert.equal(configured.items.find(({ path }) => path === "Sent").kind, "SENT");
+  const project = configured.items.find(({ path }) => path === "Projects/Альфа");
+  const archive = configured.items.find(({ path }) => path === "Archive");
+  assert.equal(project.kind, "OTHER");
+  assert.equal((await runtime.mailFolder.findUniqueOrThrow({ where: { id: ids.folder } })).uidValidity,
+    initialFolder.uidValidity, "selection preserves existing folder state");
+
+  const labelKey = "f".repeat(64);
+  const folderContactId = randomUUID();
+  await runtime.contact.create({ data: {
+    id: folderContactId, workspaceId, name: "Mailbox label contact", createdBySubject: subject,
+  } });
+  const indexedCopies = [];
+  for (const [folderId, uid, providerMessageKey] of [
+    [project.id, 1n, labelKey], [project.id, 2n, "e".repeat(64)], [archive.id, 1n, labelKey],
+  ]) {
+    await runtime.mailFolder.update({ where: { id: folderId }, data: { uidValidity: 7n } });
+    const date = new Date(Date.UTC(2026, 8, 29, 0, 0, indexedCopies.length));
+    const message = await runtime.mailMessage.create({ data: {
+      workspaceId, mailboxId: ids.mailbox, folderId, folderGeneration: forSelection.generation,
+      uidValidity: 7n, uid, direction: "INBOUND", providerMessageKey,
+      references: [], from: [{ email: "multi-folder@example.org", name: null }],
+      to: [], cc: [], bcc: [], messageId: "<same-header@example.org>", sourceHash: "a".repeat(64),
+      subject: "Folder fixture", plainText: "Same text", receivedAt: date, createdAt: date, bodyStatus: "COMPLETE",
+    } });
+    indexedCopies.push(message.id);
+    await runtime.mailContactLink.create({ data: {
+      workspaceId, mailboxId: ids.mailbox, messageId: message.id, externalEmail: "multi-folder@example.org",
+      contactId: folderContactId, state: "LINKED", method: "EXACT", actorSubject: subject,
+    } });
+  }
+  const exactQuery = { workspaceId, mailboxId: ids.mailbox, folder: "IMAP", folderId: project.id, limit: 1 };
+  const page = await folderMail.messages(otherReader, exactQuery);
+  assert.deepEqual(page.items.map(({ id }) => id), [indexedCopies[1]]);
+  assert(page.nextCursor);
+  assert.deepEqual((await folderMail.messages(otherReader, { ...exactQuery, cursor: page.nextCursor }))
+    .items.map(({ id }) => id), [indexedCopies[0]]);
+  await assert.rejects(() => folderMail.messages(otherReader, {
+    ...exactQuery, folderId: archive.id, cursor: page.nextCursor,
+  }), "server-folder cursors are bound to the exact folder");
+  await assert.rejects(() => folderMail.messages(otherReader, {
+    ...exactQuery, mailboxId: syncMailboxId,
+  }), "a folder UUID cannot be used with another mailbox");
+  assert.deepEqual((await folderMail.contactMessages(commandAuthority, folderContactId, { workspaceId }))
+    .items.map(({ id }) => id), [indexedCopies[1], indexedCopies[0]],
+    "provider-identified copies group before pagination while independent same-content messages remain visible");
+
+  const prunedReceipt = await folderMail.setFolders(commandAuthority, ids.mailbox, {
+    ...selection, commandId: randomUUID(), expectedVersion: selectedFolderReceipt.item.version,
+    folders: paths.filter((path) => path !== "Projects/Альфа").map((path) => ({ path })),
+  });
+  assert.equal((await folderMail.configuredFolders(otherReader, ids.mailbox)).items
+    .find(({ id }) => id === project.id).selected, false);
+  assert.equal((await folderMail.messages(otherReader, exactQuery)).items[0].id, indexedCopies[1]);
+  assert.equal(await runtime.mailJob.count({ where: {
+    workspaceId, mailboxId: ids.mailbox, targetId: project.id, state: "CANCELLED",
+  } }), 2);
+  assert((await folderMail.messages(otherReader, { workspaceId, mailboxId: ids.mailbox, folder: "INBOX" }))
+    .items.every(({ id }) => !indexedCopies.includes(id)));
+  console.log("IMAP folder selection, exact scope, idempotency, cursor, grouping and historical reads passed");
+
   const foreignWorkspaceContactId = randomUUID();
   const foreignWorkspaceConnectionId = randomUUID();
   const foreignWorkspaceMailboxId = randomUUID();
@@ -2054,7 +2154,7 @@ try {
     schemaVersion: 1,
     workspaceId,
     commandId: randomUUID(),
-    expectedVersion: 1,
+    expectedVersion: prunedReceipt.item.version,
   });
   assert.equal(
     (

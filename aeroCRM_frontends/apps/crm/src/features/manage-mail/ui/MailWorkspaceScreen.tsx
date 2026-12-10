@@ -4,7 +4,10 @@ import { Suspense, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { listMailboxMessages } from '@/entities/mail/api/mail.api'
+import {
+	listConfiguredMailFolders,
+	listMailboxMessages
+} from '@/entities/mail/api/mail.api'
 import type {
 	MailMailbox,
 	MailMessageDetail
@@ -71,7 +74,7 @@ const MailWorkspace = ({
 	const [chosenMailboxId, setChosenMailboxId] = useState<string | null>(
 		initialMailboxId
 	)
-	const [folder, setFolder] = useState<'INBOX' | 'SENT'>('INBOX')
+	const [folder, setFolder] = useState('INBOX')
 	const [cursor, setCursor] = useState<string | undefined>()
 	const [headId, setHeadId] = useState<string | null>(null)
 	const [selected, setSelected] = useState<string | null>(initialMessageId)
@@ -83,6 +86,25 @@ const MailWorkspace = ({
 		? mail.available.find(item => item.id === chosenMailboxId)
 		: mail.available[0]
 	const mailboxId = mailbox?.id
+	const configuredFolders = useQuery({
+		queryKey: ['mail-configured-folders', ...context.key, mailboxId],
+		enabled: mail.enabled && !!mailboxId,
+		queryFn: () =>
+			listConfiguredMailFolders(
+				context.session!.accessToken,
+				context.workspace.workspaceId,
+				mailboxId!
+			),
+		staleTime: 0,
+		retry: false
+	})
+	const imapFolder = isUuidV4(folder)
+	const folderLabel = imapFolder
+		? (configuredFolders.data?.items.find(item => item.id === folder)
+				?.path ?? 'Папка сервера')
+		: folder === 'INBOX'
+			? 'Входящие письма'
+			: 'Отправленные письма'
 	const queryKey = [
 		'mail-workspace-messages',
 		...context.key,
@@ -150,7 +172,10 @@ const MailWorkspace = ({
 		!!mailboxId && senders.some(item => item.id === mailboxId)
 	const refresh = async () => {
 		if (!(await mail.refresh()) || !context.current()) return
-		await client.invalidateQueries({ queryKey })
+		await Promise.all([
+			client.invalidateQueries({ queryKey }),
+			mailboxId ? configuredFolders.refetch() : undefined
+		])
 	}
 	const resetList = () => {
 		setCursor(undefined)
@@ -174,7 +199,7 @@ const MailWorkspace = ({
 		<div className={styles.stack}>
 			<PageHeader
 				title="Почта"
-				description="Входящие и отправленные письма ваших рабочих ящиков."
+				description="Переписка в рабочих ящиках."
 				actions={
 					mail.enabled ? (
 						<div className={styles.actions}>
@@ -230,6 +255,7 @@ const MailWorkspace = ({
 							const next = event.target.value
 							guard.confirmDiscard(() => {
 								setChosenMailboxId(next)
+								if (imapFolder) setFolder('INBOX')
 								resetList()
 							})
 						}}
@@ -271,8 +297,7 @@ const MailWorkspace = ({
 						mailbox.syncStatus
 					) ? (
 						<p className={styles.muted}>
-							Почта проверяется сервером примерно каждые 30 секунд; список
-							писем обновляется автоматически.
+							Список писем обновляется автоматически.
 						</p>
 					) : null}
 					<div className={styles.actions} aria-label="Папки почты">
@@ -292,6 +317,38 @@ const MailWorkspace = ({
 							</Button>
 						))}
 					</div>
+					{configuredFolders.data?.items.length ? (
+						<SelectField
+							label="Папки на почтовом сервере"
+							value={imapFolder ? folder : ''}
+							onChange={event => {
+								const next = event.target.value
+								guard.confirmDiscard(() => {
+									setFolder(next || 'INBOX')
+									resetList()
+								})
+							}}
+						>
+							<option value="">Выберите папку</option>
+							{configuredFolders.data.items.map(item => (
+								<option key={item.id} value={item.id}>
+									{item.path}
+									{item.selected ? '' : ' · история'}
+								</option>
+							))}
+						</SelectField>
+					) : null}
+					{configuredFolders.isError ? (
+						<div role="status" className={styles.actions}>
+							Список папок недоступен.
+							<Button
+								variant="secondary"
+								onClick={() => void configuredFolders.refetch()}
+							>
+								Повторить загрузку папок
+							</Button>
+						</div>
+					) : null}
 					{newMessages ? (
 						<Button
 							variant="secondary"
@@ -324,19 +381,14 @@ const MailWorkspace = ({
 						<>
 							{!messages.data.items.length ? (
 								<p className={styles.muted}>
-									{folder === 'INBOX'
-										? 'Входящих писем пока нет.'
-										: 'Отправленных писем пока нет.'}
+									{imapFolder
+										? 'В этой папке пока нет писем.'
+										: folder === 'INBOX'
+											? 'Входящих писем пока нет.'
+											: 'Отправленных писем пока нет.'}
 								</p>
 							) : (
-								<ul
-									className={styles.list}
-									aria-label={
-										folder === 'INBOX'
-											? 'Входящие письма'
-											: 'Отправленные письма'
-									}
-								>
+								<ul className={styles.list} aria-label={folderLabel}>
 									{messages.data.items.map(message => (
 										<li className={styles.item} key={message.id}>
 											<div className={styles.row}>

@@ -157,7 +157,10 @@ export class MailQueryDto {
 }
 
 export class MailMessagesQuery extends MailQueryDto {
-  @IsIn(["INBOX", "SENT"]) folder!: "INBOX" | "SENT";
+  @IsIn(["INBOX", "SENT", "IMAP"]) folder!: "INBOX" | "SENT" | "IMAP";
+  @ValidateIf((query: MailMessagesQuery) => query.folder === "IMAP" || query.folderId !== undefined)
+  @IsUUID("4")
+  folderId?: string;
 }
 
 export class MailMessageQuery extends MailQueryDto {
@@ -245,16 +248,17 @@ export class MailReconnectDto extends MailCommandBaseDto {
 }
 
 export class MailFolderSelectionDto {
-  @IsString() @MinLength(1) @MaxLength(512) @Matches(HEADER_TEXT) path!: string;
-  @IsIn(["INBOX", "SENT"]) kind!: "INBOX" | "SENT";
+  @IsString() @MinLength(1) @MaxLength(500) @Matches(HEADER_TEXT) path!: string;
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(["INBOX", "SENT", "OTHER"])
+  kind?: "INBOX" | "SENT" | "OTHER";
 }
 
 export class MailFoldersDto extends MailCommandBaseDto {
   @IsInt() @Min(1) @Max(2_147_483_646) expectedVersion!: number;
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(2)
-  @ArrayUnique((folder: MailFolderSelectionDto) => folder.kind)
+  @ArrayMaxSize(500)
   @ArrayUnique((folder: MailFolderSelectionDto) => folder.path)
   @ValidateNested({ each: true })
   @Type(() => MailFolderSelectionDto)

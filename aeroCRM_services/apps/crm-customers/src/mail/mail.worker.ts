@@ -413,11 +413,17 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 			const mailboxes = await tx.$queryRaw<
 				Array<{ id: string; workspaceId: string }>
 			>(Prisma.sql`
- SELECT m.id,m.workspace_id AS "workspaceId" FROM crm_customers.mail_mailboxes m LEFT JOIN crm_customers.workspace_closure_fences f ON f.workspace_id=m.workspace_id
+ SELECT m.id,m.workspace_id AS "workspaceId" FROM crm_customers.mail_mailboxes m
+ LEFT JOIN crm_customers.workspace_closure_fences f ON f.workspace_id=m.workspace_id
+ JOIN LATERAL (
+  SELECT j.due_at FROM crm_customers.mail_jobs j
+  WHERE j.mailbox_id=m.id AND j.workspace_id=m.workspace_id AND j.generation=m.generation
+    AND j.state='QUEUED' AND j.due_at<=clock_timestamp() AND j.kind IN (${Prisma.join(kinds)})
+  ORDER BY j.due_at,j.id LIMIT 1
+ ) next_job ON true
  WHERE m.enabled AND f.fenced_at IS NULL
- AND EXISTS(SELECT 1 FROM crm_customers.mail_jobs j WHERE j.mailbox_id=m.id AND j.workspace_id=m.workspace_id AND j.generation=m.generation AND j.state='QUEUED' AND j.due_at<=clock_timestamp() AND j.kind IN (${Prisma.join(kinds)}))
  AND NOT EXISTS(SELECT 1 FROM crm_customers.mail_jobs r WHERE r.mailbox_id=m.id AND r.workspace_id=m.workspace_id AND r.state='RUNNING' AND r.lease_until>clock_timestamp())
- ORDER BY m.id LIMIT 1`);
+ ORDER BY next_job.due_at,m.id LIMIT 1`);
 			if (!mailboxes.length) return null;
 			await tx.$executeRaw`SELECT crm_customers.assert_workspace_open(${mailboxes[0].workspaceId}::uuid)`;
 			const locked = await tx.$queryRaw<
@@ -428,7 +434,7 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 			const jobs = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
  SELECT j.id FROM crm_customers.mail_jobs j JOIN crm_customers.mail_mailboxes m ON(m.id,m.workspace_id)=(j.mailbox_id,j.workspace_id)
  WHERE j.mailbox_id=${mailboxes[0].id}::uuid AND j.state='QUEUED' AND j.due_at<=clock_timestamp() AND j.generation=m.generation AND j.kind IN (${Prisma.join(kinds)})
- ORDER BY CASE j.kind WHEN 'LIVE_SYNC' THEN 0 WHEN 'SEND' THEN 0 WHEN 'BACKFILL' THEN 2 ELSE 1 END,j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`);
+ ORDER BY CASE j.kind WHEN 'FETCH_ATTACHMENT' THEN 0 WHEN 'VALIDATE_ATTACHMENT' THEN 0 ELSE 1 END,j.due_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`);
 			if (!jobs.length) return null;
 			return tx.mailJob.update({
 				where: { id: jobs[0].id },
@@ -795,11 +801,14 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 				const expected = folder.uidValidity;
 				a = (await this.fresh(job, 'MAIL_SYNC')).a;
 				folder = await this.mail.prisma.$transaction(async (tx) => {
+					const currentMailbox = await this.mail.lockMailbox(a, m.id, 'read', tx);
 					await this.assertLease(job, tx);
+					if (currentMailbox.generation !== job.generation)
+						throw new Error('MAIL_CURSOR_CHANGED');
 					const current = await tx.mailFolder.findUniqueOrThrow({
 						where: { id: folder!.id }
 					});
-					if (current.uidValidity !== expected)
+					if (!current.selected || current.uidValidity !== expected)
 						throw new Error('MAIL_CURSOR_CHANGED');
 					const reset = await tx.mailFolder.update({
 						where: { id: current.id },
@@ -829,11 +838,24 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 				: Number(folder.backfillLastUid);
 			const max = live ? upper : Number(folder.backfillUpperUid || 0n);
 			if (last >= max) {
-				if (!live)
-					await this.mail.prisma.mailFolder.update({
-						where: { id: folder.id },
-						data: { completedAt: new Date() }
+				if (!live) {
+					a = (await this.fresh(job, 'MAIL_SYNC')).a;
+					await this.mail.prisma.$transaction(async (tx) => {
+						const currentMailbox = await this.mail.lockMailbox(a, m.id, 'read', tx);
+						await this.assertLease(job, tx);
+						const updated = await tx.mailFolder.updateMany({
+							where: {
+								id: folder!.id,
+								selected: true,
+								uidValidity: opened.uidValidity,
+								backfillLastUid: BigInt(last)
+							},
+							data: { completedAt: new Date() }
+						});
+						if (currentMailbox.generation !== job.generation || !updated.count)
+							throw new Error('MAIL_CURSOR_CHANGED');
 					});
+				}
 				if (live) await this.reschedule(job, 30000);
 				else await this.finish(job, 'DONE');
 				return;
@@ -871,11 +893,11 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 			}
 			a = (await this.fresh(job, 'MAIL_SYNC')).a;
 			await this.mail.prisma.$transaction(async (tx) => {
+				const currentMailbox = await this.mail.lockMailbox(a, m.id, 'read', tx);
 				await this.assertLease(job, tx);
 				const current = await tx.mailFolder.findUniqueOrThrow({
 					where: { id: folder!.id }
 				});
-				const currentMailbox = await this.mail.mailbox(a, m.id, 'read', tx);
 				if (
 					!current.selected ||
 					current.uidValidity !== opened.uidValidity ||
@@ -897,6 +919,10 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 						}
 					});
 					if (exists) continue;
+					const outbound =
+						current.kind === 'SENT' ||
+						(current.kind === 'OTHER' &&
+							copy.from.some((address) => address.email === m.canonicalAddress));
 					const message = await tx.mailMessage.create({
 						data: {
 							workspaceId: job.workspaceId,
@@ -905,7 +931,7 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 							folderGeneration: folder!.generation,
 							uidValidity: opened.uidValidity,
 							uid: BigInt(copy.uid),
-							direction: folder!.kind === 'INBOX' ? 'INBOUND' : 'OUTBOUND',
+							direction: outbound ? 'OUTBOUND' : 'INBOUND',
 							messageId: copy.messageId,
 							inReplyTo: copy.inReplyTo,
 							references: copy.references,
@@ -918,11 +944,23 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 							receivedAt: copy.receivedAt,
 							plainText: copy.text,
 							bodyStatus: copy.bodyStatus,
-							sourceHash: copy.sourceHash
+							sourceHash: copy.sourceHash,
+							providerMessageKey: copy.emailId
+								? digest(
+										Buffer.from(
+											JSON.stringify([
+												connection.imap.host,
+												connection.imap.port,
+												connection.imap.username,
+												copy.emailId
+											])
+										)
+									)
+								: null
 						}
 					});
 					const external =
-						folder!.kind === 'INBOX' ? copy.from : [...copy.to, ...copy.cc];
+						outbound ? [...copy.to, ...copy.cc] : copy.from;
 					for (const email of new Set(
 						external
 							.map((item) => item.email)
@@ -961,7 +999,7 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 							}
 						});
 					}
-					if (live && folder!.kind === 'INBOX')
+					if (live && current.kind === 'INBOX')
 						await tx.mailNotification.create({
 							data: { workspaceId: job.workspaceId, messageId: message.id }
 						});
@@ -1075,6 +1113,7 @@ export class MailWorker implements OnModuleInit, OnModuleDestroy {
 		const sent = e?.date ? new Date(e.date) : null;
 		return {
 			uid: metadata.uid,
+			emailId: metadata.emailId,
 			messageId: cleanHeader(e?.messageId, 998),
 			inReplyTo: cleanHeader(e?.inReplyTo, 998),
 			references: [
