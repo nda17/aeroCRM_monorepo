@@ -456,6 +456,12 @@ describe('CustomerEditor', () => {
 			'Ипотека АО'
 		)
 	})
+	it('capitalizes each standalone legal form in pasted input', () => {
+		mount()
+		const name = screen.getByRole('textbox', { name: 'Имя' })
+		fireEvent.change(name, { target: { value: 'ип иванов ооо «Звезда»' } })
+		expect(name).toHaveProperty('value', 'ИП Иванов ООО «Звезда»')
+	})
 	it('formats pasted local phones and sends E164 with the saved contact to the caller', async () => {
 		const callbacks = mount(true, undefined, 'Новый клиент из сделки')
 		expect(screen.getByRole('textbox', { name: 'Имя' })).toHaveProperty(

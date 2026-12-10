@@ -87,6 +87,24 @@ const capitalizeLegalForm = (value: string) =>
 		(_, space, word) => space + word.toUpperCase()
 	)
 
+const capitalizeInsertedName = (value: string, prefix: string) => {
+	const atWordStart = (offset: number, space: string) =>
+		offset > 0 || !!space || !prefix || /\s$/.test(prefix)
+	return value
+		.replace(
+			/(^|\s)(ип|ооо|ао|зао|пао)(?=[\s"«])/gi,
+			(match, space, word, offset) =>
+				atWordStart(offset, space) ? space + word.toUpperCase() : match
+		)
+		.replace(
+			/(^|\s)(ип\s+)([а-яёa-z])/gi,
+			(match, space, legalForm, firstLetter, offset) =>
+				atWordStart(offset, space)
+					? space + legalForm + firstLetter.toUpperCase()
+					: match
+		)
+}
+
 export const CustomerEditor = (props: EditorProps) => {
 	const session = useSessionStore(state => state.session)
 	const revision = useSessionStore(state => state.sessionRevision)
@@ -601,9 +619,9 @@ const CustomerForm = ({
 							prefix + value.slice(end) === previous
 						) {
 							let nextPrefix = prefix
-							let nextInput = inserted
+							let nextInput = capitalizeInsertedName(inserted, prefix)
 							if (!previous.trim() || /(^|\s)ип\s+$/i.test(prefix))
-								nextInput = capitalizeCustomerName(inserted)
+								nextInput = capitalizeCustomerName(nextInput)
 							if (/^[\s"«]/.test(inserted))
 								nextPrefix = capitalizeLegalForm(prefix)
 							const next = nextPrefix + nextInput + value.slice(end)
