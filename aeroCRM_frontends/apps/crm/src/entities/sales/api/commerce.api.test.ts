@@ -305,13 +305,13 @@ describe('commerce API boundaries', () => {
 			to,
 			pipelineId,
 			dealValueMinor: '100',
-			receiptsMinor: '80',
-			refundsMinor: '10',
-			netPaidMinor: '70'
+			receiptsMinor: '0',
+			refundsMinor: '15709581800',
+			netPaidMinor: '-15709581800'
 		})
 		await expect(
 			getCommerceAnalytics('token', workspaceId, { from, to, pipelineId })
-		).resolves.toMatchObject({ pipelineId, netPaidMinor: '70' })
+		).resolves.toMatchObject({ pipelineId, netPaidMinor: '-15709581800' })
 		expect(request).toHaveBeenCalledWith(
 			expect.objectContaining({
 				params: { workspaceId, from, to, pipelineId }

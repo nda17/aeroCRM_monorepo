@@ -898,7 +898,8 @@ jobs:
             if [[ -d "$migration" && "${migration##*/}" != 20261014020000_stage_duration_control &&
               "${migration##*/}" != 20261015020000_activity_text_templates &&
               "${migration##*/}" != 20261016010000_sales_productivity &&
-              "${migration##*/}" != 20261016011000_sales_productivity_timeline_details ]]; then
+              "${migration##*/}" != 20261016011000_sales_productivity_timeline_details &&
+              "${migration##*/}" != 20261211010000_sales_money_bigint ]]; then
               cp -R "$migration" "$stage_dir/migrations/"
             fi
           done

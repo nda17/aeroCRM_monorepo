@@ -1,5 +1,6 @@
 'use client'
 
+import { salesMoney } from '@/shared/lib/sales-money'
 import { getCommerceAnalytics } from '@/entities/sales/api/commerce.api'
 import { Button, ScreenState, TextField } from '@/shared/ui'
 import { useQuery } from '@tanstack/react-query'
@@ -8,15 +9,6 @@ import toast from 'react-hot-toast'
 import type { CommerceContext } from '../model/use-commerce-command'
 import styles from './Commerce.module.scss'
 
-// Aggregate amounts are strings and may exceed Number's precise integer range.
-const aggregateMoney = (value: string) => {
-	const amount = BigInt(value)
-	const negative = amount < BigInt(0)
-	const positive = negative ? -amount : amount
-	const rubles = (positive / BigInt(100)).toLocaleString('ru-RU')
-	const kopecks = String(positive % BigInt(100)).padStart(2, '0')
-	return `${negative ? '−' : ''}${rubles},${kopecks} ₽`
-}
 const moscowDay = (date: Date) =>
 	new Date(date.getTime() + 3 * 3600000).toISOString().slice(0, 10)
 const initialDates = () => {
@@ -146,15 +138,15 @@ export const CommerceAnalyticsPanel = ({
 				<dl className={styles.metrics}>
 					<div>
 						<dt>Поступления клиентов</dt>
-						<dd>{aggregateMoney(report.data.receiptsMinor)}</dd>
+						<dd>{salesMoney(report.data.receiptsMinor)}</dd>
 					</div>
 					<div>
 						<dt>Возвраты клиентам</dt>
-						<dd>{aggregateMoney(report.data.refundsMinor)}</dd>
+						<dd>{salesMoney(report.data.refundsMinor)}</dd>
 					</div>
 					<div>
 						<dt>Чистые поступления за период</dt>
-						<dd>{aggregateMoney(report.data.netPaidMinor)}</dd>
+						<dd>{salesMoney(report.data.netPaidMinor)}</dd>
 					</div>
 				</dl>
 			)}

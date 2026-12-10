@@ -908,7 +908,9 @@ describe('Sales workflow forms', () => {
 		expect(parseRublesToMinor('1250,50')).toBe(125050)
 		expect(parseRublesToMinor('0.01')).toBe(1)
 		expect(parseRublesToMinor('0')).toBe(0)
-		for (const value of ['-1', '1e3', '1.001', '21474836.48', 'NaN'])
+		expect(parseRublesToMinor('157 095 818')).toBe(15_709_581_800)
+		expect(parseRublesToMinor('90071992547409,91')).toBe(Number.MAX_SAFE_INTEGER)
+		for (const value of ['-1', '1e3', '1.001', '90071992547409.92', 'NaN'])
 			expect(parseRublesToMinor(value)).toBeNull()
 	})
 	it('creates a contact-linked deal and first action using server contact paging', async () => {
@@ -928,7 +930,7 @@ describe('Sales workflow forms', () => {
 			{ target: { value: 'Новый заказ' } }
 		)
 		fireEvent.change(screen.getByRole('textbox', { name: 'Сумма, ₽' }), {
-			target: { value: '1250,50' }
+			target: { value: '1.111' }
 		})
 		fireEvent.change(
 			screen.getByRole('textbox', { name: 'Первое действие' }),
@@ -937,6 +939,12 @@ describe('Sales workflow forms', () => {
 		fireEvent.change(screen.getByLabelText(/Срок действия/), {
 			target: { value: '2026-09-07T12:30' }
 		})
+		fireEvent.submit(document.getElementById('create-sales-deal')!)
+		const amountField = screen.getByRole('textbox', { name: 'Сумма, ₽' })
+		expect(amountField.getAttribute('aria-invalid')).toBe('true')
+		expect(document.activeElement).toBe(amountField)
+		expect(mutateSales).not.toHaveBeenCalled()
+		fireEvent.change(amountField, { target: { value: '157095818' } })
 		fireEvent.submit(document.getElementById('create-sales-deal')!)
 		await waitFor(() => expect(mutateSales).toHaveBeenCalledTimes(1))
 		expect(listCustomers).toHaveBeenCalledWith(
@@ -952,7 +960,7 @@ describe('Sales workflow forms', () => {
 			mutation: {
 				kind: 'create',
 				title: 'Новый заказ',
-				amountMinor: 125050,
+				amountMinor: 15_709_581_800,
 				contactId: contact.id,
 				pipelineId: pipeline.id,
 				stageId: pipeline.stages[0].id,

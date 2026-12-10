@@ -1,5 +1,6 @@
 'use client'
 
+import { salesMoney } from '@/shared/lib/sales-money'
 import { StageDurationLabel } from './StageDurationLabel'
 import { DealLossSummary } from './DealLossSummary'
 import { useLossReasons } from '@/entities/sales/model/use-loss-reasons'
@@ -48,12 +49,7 @@ import { InteractionResultForm } from './InteractionResultForm'
 import { ActivityTextTemplatePicker } from './ActivityTextTemplatePicker'
 import styles from './SalesWorkflow.module.scss'
 
-export const salesMoney = (minor: number) =>
-	new Intl.NumberFormat('ru-RU', {
-		style: 'currency',
-		currency: 'RUB',
-		maximumFractionDigits: 2
-	}).format(minor / 100)
+export { salesMoney }
 export const salesDate = (date: string) =>
 	new Intl.DateTimeFormat('ru-RU', {
 		dateStyle: 'medium',

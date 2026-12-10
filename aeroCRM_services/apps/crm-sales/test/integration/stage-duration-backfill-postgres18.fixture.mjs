@@ -103,7 +103,7 @@ async function seed() {
 			await client.query(
 				`INSERT INTO crm_sales.deals
 				 (id, workspace_id, title, amount_minor, pipeline_id, stage_id, status, contact_id, contact_name, assigned_to_subject, created_at, updated_at)
-				 VALUES ($1, $2, 'Historical import', 0, $3, $4, 'OPEN', $5, 'Fixture contact', 'stage-duration-fixture', $6, $6)`,
+				 VALUES ($1, $2, 'Historical import', 2147483647, $3, $4, 'OPEN', $5, 'Fixture contact', 'stage-duration-fixture', $6, $6)`,
 				[id, workspaceId, pipelineId, stageId, `b4000000-0000-4000-8000-${id.slice(-12)}`, instants.createdAt],
 			);
 		const event = async (dealId, kind, fromStageId, toStageId, createdAt) =>
@@ -156,9 +156,10 @@ async function verify() {
 	assert.equal(schema.rows[0].trigger_installed, true);
 	assert.equal(schema.rows[0].routine_installed, true);
 	const result = await client.query(
-		`SELECT id, stage_entered_at FROM crm_sales.deals WHERE id = ANY($1::uuid[])`,
+		`SELECT id, stage_entered_at, amount_minor::text AS amount FROM crm_sales.deals WHERE id = ANY($1::uuid[])`,
 		[[ids.created, ids.transitioned, ids.sameStage, ids.noEvidence, ids.ambiguous, ids.future, ids.mismatchedStage, ids.fenced]],
 	);
+	assert.ok(result.rows.every(row => row.amount === "2147483647"), "historical minor units must survive widening");
 	const byId = new Map(result.rows.map((row) => [row.id, row.stage_entered_at]));
 	assert.equal(byId.get(ids.created)?.toISOString(), instants.first);
 	assert.equal(byId.get(ids.transitioned)?.toISOString(), instants.latest);

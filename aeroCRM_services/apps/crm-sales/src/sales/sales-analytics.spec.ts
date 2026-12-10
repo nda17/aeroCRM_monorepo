@@ -25,8 +25,9 @@ const period = {
 };
 const group = {
 	status: 'WON',
-	_count: { id: 2 },
-	_sum: { amountMinor: 10000 }
+	count: 2n,
+	amountMinor: '10000',
+	assignedToSubject: 'owner'
 };
 const query: SalesAnalyticsQuery = {
 	workspaceId,
@@ -44,14 +45,15 @@ function harness() {
 	const authority = { authorize: jest.fn().mockResolvedValue(access) };
 	const groupBy = jest.fn(
 		async (args: { by: string[]; skip?: number; where?: unknown }) => {
-			if (args.by.length === 1 && args.by[0] === 'status') return [group];
 			if (args.skip !== undefined) return [{ assignedToSubject: 'owner' }];
-			if (args.by.length === 2)
-				return [{ ...group, assignedToSubject: 'owner' }];
 			return [{ assignedToSubject: 'owner', _count: { id: 1 } }];
 		}
 	);
 	const transaction = {
+		$queryRaw: jest.fn(async (query: Prisma.Sql) => [{
+			...group,
+			assignedToSubject: query.sql.includes('GROUP BY status , assigned_to_subject') ? 'owner' : null
+		}]),
 		deal: { groupBy, count: jest.fn().mockResolvedValue(5) }
 	};
 	const prisma = {
@@ -122,11 +124,16 @@ describe('Sales analytics cohorts and workload', () => {
 				);
 				expect(JSON.stringify(args.where)).toContain('"archivedAt":null');
 			}
-			const where = transaction.deal.groupBy.mock.calls[0][0].where;
-			expect(JSON.stringify(where)).toContain(
-				'"createdAt":{"gte":"2026-09-01T00:00:00.000Z","lt":"2026-09-08T00:00:00.000Z"}'
-			);
-			expect(JSON.stringify(where)).not.toContain('updatedAt');
+			for (const [sql] of transaction.$queryRaw.mock.calls) {
+				expect(sql.sql).toContain('workspace_id = ?::uuid AND archived_at IS NULL');
+				expect(sql.values).toContain(workspaceId);
+				expect(sql.sql.includes('assigned_to_subject = ?')).toBe(dataScope !== 'ALL');
+				expect(sql.sql.includes('team_id IN')).toBe(dataScope === 'TEAM');
+				if (dataScope !== 'ALL') expect(sql.values).toContain(scoped.subject);
+				if (dataScope === 'TEAM') expect(sql.values).toContain('team');
+				expect(sql.sql).toContain('created_at >= ?::timestamp AND created_at < ?::timestamp');
+			}
+			expect(transaction.$queryRaw.mock.calls[0][0].values).toEqual(expect.arrayContaining([period.createdFrom, period.createdTo]));
 		}
 	);
 	it('counts overdue deals through all active tasks and shares one cutoff, without creation-period filtering', async () => {
@@ -158,11 +165,8 @@ describe('Sales analytics cohorts and workload', () => {
 			query
 		);
 		expect(result).toMatchObject({ overview: { assignees: null } });
-		expect(
-			transaction.deal.groupBy.mock.calls.every(
-				([args]) => args.by[0] === 'status'
-			)
-		).toBe(true);
+		expect(transaction.deal.groupBy).not.toHaveBeenCalled();
+		expect(transaction.$queryRaw.mock.calls.every(([sql]) => !sql.sql.includes('GROUP BY status , assigned_to_subject'))).toBe(true);
 	});
 	it('paginates employee identities before calculating their scoped status and workload aggregates', async () => {
 		const { service, transaction } = harness();
@@ -181,6 +185,7 @@ describe('Sales analytics cohorts and workload', () => {
 			service.analytics({ ...access, permissions: ['sales:read'] }, query)
 		).rejects.toBeInstanceOf(ForbiddenException);
 		expect(prisma.deal.groupBy).not.toHaveBeenCalled();
+		expect(prisma.$queryRaw).not.toHaveBeenCalled();
 		expect(prisma.$transaction).not.toHaveBeenCalled();
 	});
 	it.each([

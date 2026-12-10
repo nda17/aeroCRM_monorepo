@@ -1,6 +1,7 @@
 'use client'
 
 import { useDirtyValue } from '@/shared/lib/dirty-form'
+import { parseRublesToMinor, salesAmountError } from '@/shared/lib/sales-money'
 
 import { listCustomers, type Customer } from '@/entities/customer'
 import { CustomerEditor } from '@/features/edit-customer'
@@ -13,7 +14,7 @@ import {
 	TextField
 } from '@/shared/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import toast from 'react-hot-toast'
 import { useSalesCommand } from '../model/use-sales-command'
 import { useSalesSession } from '../model/use-sales-session'
@@ -21,12 +22,7 @@ import { SalesCommandState } from './SalesCommandState'
 import { NextActionFields } from './NextActionFields'
 import styles from './SalesWorkflow.module.scss'
 
-export const parseRublesToMinor = (value: string) => {
-	if (!/^\d{1,8}(?:[.,]\d{1,2})?$/.test(value.trim())) return null
-	const [whole, fraction = ''] = value.trim().replace(',', '.').split('.')
-	const amount = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-	return amount <= 2147483647n ? Number(amount) : null
-}
+export { parseRublesToMinor }
 
 export const CreateDealDrawer = ({
 	pipelines,
@@ -47,6 +43,9 @@ export const CreateDealDrawer = ({
 	)
 	const [title, setTitle] = useState('')
 	const [amount, setAmount] = useState('')
+	const [amountTouched, setAmountTouched] = useState(false)
+	const amountField = useRef<HTMLInputElement>(null)
+	const amountMinor = parseRublesToMinor(amount)
 	const [taskTitle, setTaskTitle] = useState('Связаться с клиентом')
 	const [due, setDue] = useState('')
 	const [search, setSearch] = useState('')
@@ -131,15 +130,18 @@ export const CreateDealDrawer = ({
 	const submit = (event: FormEvent) => {
 		event.preventDefault()
 		if (!ready || command.locked) return
-		const amountMinor = parseRublesToMinor(amount)
+		if (amountMinor === null) {
+			setAmountTouched(true)
+			amountField.current?.focus()
+			return
+		}
 		if (
-			amountMinor === null ||
 			!selected ||
 			!pipelineId ||
 			!stageId ||
 			!Number.isFinite(Date.parse(due))
 		) {
-			toast.error('Выберите контакт, этап, дату и корректную сумму')
+			toast.error('Выберите контакт, этап и срок первого действия')
 			return
 		}
 		void command.execute({
@@ -232,6 +234,10 @@ export const CreateDealDrawer = ({
 						</div>
 						<TextField
 							label="Сумма, ₽"
+							ref={amountField}
+							error={amountTouched && amountMinor === null ? salesAmountError : undefined}
+							onBlur={() => setAmountTouched(true)}
+							onInvalid={() => setAmountTouched(true)}
 							inputMode="decimal"
 							required
 							value={amount}

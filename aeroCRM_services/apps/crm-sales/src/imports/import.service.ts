@@ -11,6 +11,7 @@ import { CrmSalesPrismaService } from '../prisma/crm-sales-prisma.service';
 import { SalesAccessClient, type SalesAccess, UUID } from '../sales/sales-access';
 import { SalesContactClient } from '../sales/sales-contact.client';
 import { salesScope } from '../sales/sales.service';
+import { parseRublesToMinor } from '../sales/sales-money';
 import { hash, lock, serializable } from '../commerce/commerce-core';
 import {
 	parseImportApply,
@@ -100,15 +101,9 @@ function summary(rows: PublicRow[]) {
 }
 function normalizedAmount(value: string, errors: string[]): number {
 	if (!value) return 0;
-	const match = /^(?:0|[1-9]\d{0,7})(?:[.,](\d{1,2}))?$/.exec(value);
-	if (!match) {
-		errors.push('Сумма должна быть неотрицательным числом с двумя знаками после запятой');
-		return 0;
-	}
-	const [whole, fraction = ''] = value.replace(',', '.').split('.');
-	const amount = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-	if (!Number.isSafeInteger(amount) || amount > 2_147_483_647) {
-		errors.push('Сумма превышает допустимый предел');
+	const amount = parseRublesToMinor(value);
+	if (amount === null || /^0\d/.test(value)) {
+		errors.push('Укажите сумму от 0 до 90 071 992 547 409,91 ₽ с точностью до копейки');
 		return 0;
 	}
 	return amount;

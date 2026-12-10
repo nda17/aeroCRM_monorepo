@@ -151,7 +151,7 @@ async function seed(workspaceId, count, large = false) {
 		workspaceId,
 		title: large ? 'я'.repeat(200) : '=Example',
 		currency: 'RUB',
-		amountMinor: 100,
+		amountMinor: 15_709_581_800,
 		pipelineId: pipeline.id,
 		stageId: stage.id,
 		status: 'WON',
@@ -211,6 +211,7 @@ try {
 	assert.equal(snapshot.rowCount, 501);
 	assert.equal(authCalls, 2);
 	const items = JSON.parse(snapshot.body).items;
+	assert.equal(items[0].amountMinor, 15_709_581_800);
 	assert.ok(items.every(row => row.workspaceId === workspaces[0]));
 	assert.equal(
 		items.find(row => row.id === ids[500]).contactName,

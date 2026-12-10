@@ -17,9 +17,9 @@ import {
 	positiveMinor,
 	serializable,
 	string,
-	uuid,
-	MAX_MINOR
+	uuid
 } from './commerce-core';
+import { MAX_MINOR } from '../sales/sales-money';
 
 type Tx = Prisma.TransactionClient;
 const options = {
@@ -102,7 +102,7 @@ export class CommerceFinanceService {
 		return {
 			id: row.id,
 			kind: row.kind,
-			amountMinor: row.amountMinor,
+			amountMinor: Number(row.amountMinor),
 			occurredAt: row.occurredAt.toISOString(),
 			comment: row.comment,
 			correctsPaymentId: row.correctsPaymentId,
@@ -121,11 +121,11 @@ export class CommerceFinanceService {
 	private net(rows: Payment[]) {
 		return this.effective(rows).reduce(
 			(sum, p) => sum + (p.kind === 'RECEIPT' ? p.amountMinor : -p.amountMinor),
-			0
+			0n
 		);
 	}
 	private assertLedger(rows: Payment[]) {
-		let running = 0;
+		let running = 0n;
 		for (const p of this.effective(rows).sort(
 			(a, b) =>
 				a.occurredAt.getTime() - b.occurredAt.getTime() ||
@@ -142,7 +142,7 @@ export class CommerceFinanceService {
 		}
 	}
 	private paymentsView(
-		deal: { id: string; version: number; amountMinor: number },
+		deal: { id: string; version: number; amountMinor: bigint },
 		rows: Payment[]
 	) {
 		const netPaidMinor = this.net(rows);
@@ -150,10 +150,10 @@ export class CommerceFinanceService {
 			schemaVersion: 1,
 			dealId: deal.id,
 			dealVersion: deal.version,
-			amountMinor: deal.amountMinor,
-			netPaidMinor,
-			balanceMinor: Math.max(deal.amountMinor - netPaidMinor, 0),
-			overpaidMinor: Math.max(netPaidMinor - deal.amountMinor, 0),
+			amountMinor: Number(deal.amountMinor),
+			netPaidMinor: Number(netPaidMinor),
+			balanceMinor: deal.amountMinor > netPaidMinor ? Number(deal.amountMinor - netPaidMinor) : 0,
+			overpaidMinor: netPaidMinor > deal.amountMinor ? Number(netPaidMinor - deal.amountMinor) : 0,
 			items: rows.map(p => this.paymentView(p))
 		};
 	}
@@ -175,7 +175,7 @@ export class CommerceFinanceService {
 		this.require(access, 'sales:write');
 		const body = object(input),
 			kind = body.kind,
-			amount = positiveMinor(body.amountMinor, 'Сумма');
+			amount = BigInt(positiveMinor(body.amountMinor, 'Сумма'));
 		if (kind !== 'RECEIPT' && kind !== 'REFUND')
 			throw new BadRequestException('Выберите поступление или возврат');
 		const occurredAt = new Date(String(body.occurredAt));
@@ -202,7 +202,7 @@ export class CommerceFinanceService {
 				);
 			if (next > MAX_MINOR)
 				throw new BadRequestException(
-					'Оплаченная сумма превышает 21 474 836,47 ₽'
+					'Оплаченная сумма превышает 90 071 992 547 409,91 ₽'
 				);
 			const row = await tx.commercePayment.create({
 				data: {
@@ -228,8 +228,8 @@ export class CommerceFinanceService {
 					kind: 'PAYMENT_ADDED',
 					details: {
 						payment: this.paymentView(row),
-						beforeNetMinor: this.net(before),
-						afterNetMinor: next
+						beforeNetMinor: Number(this.net(before)),
+						afterNetMinor: Number(next)
 					}
 				}
 			});
@@ -275,7 +275,7 @@ export class CommerceFinanceService {
 					kind = replacement.kind;
 				if (kind !== 'RECEIPT' && kind !== 'REFUND')
 					throw new BadRequestException('Выберите поступление или возврат');
-				const amount = positiveMinor(replacement.amountMinor, 'Сумма');
+				const amount = BigInt(positiveMinor(replacement.amountMinor, 'Сумма'));
 				const occurredAt = new Date(String(replacement.occurredAt));
 				if (
 					!Number.isFinite(occurredAt.getTime()) ||
@@ -405,16 +405,16 @@ export class CommerceFinanceService {
 						: multiline(body.customerDetails, 'customerDetails', 1000),
 				dealTitle: deal.title,
 				currency: 'RUB',
-				amountMinor: deal.amountMinor,
+				amountMinor: Number(deal.amountMinor),
 				lines: lines.map(l => ({
 					id: l.id,
 					kind: l.kind,
 					name: l.name,
 					unit: l.unit,
 					quantity: l.quantity.toFixed(3),
-					unitPriceMinor: l.unitPriceMinor,
-					discountMinor: l.discountMinor,
-					totalMinor: l.totalMinor
+					unitPriceMinor: Number(l.unitPriceMinor),
+					discountMinor: Number(l.discountMinor),
+					totalMinor: Number(l.totalMinor)
 				}))
 			};
 			const quote = await tx.commerceQuote.create({
@@ -458,7 +458,10 @@ export class CommerceFinanceService {
 						"'": '&#39;'
 					})[c]!
 			);
-		const rub = (v: unknown) => (Number(v) / 100).toFixed(2) + ' ₽';
+		const rub = (v: unknown) => {
+			const amount = BigInt(String(v));
+			return `${amount / 100n}.${(amount % 100n).toString().padStart(2, '0')} ₽`;
+		};
 		const lines = Array.isArray(s.lines)
 			? (s.lines as Record<string, unknown>[])
 			: [];
@@ -621,12 +624,13 @@ export class CommerceFinanceService {
 						kind: item.kind,
 						name: item.name,
 						unit: item.unit,
-						basePriceMinor: item.basePriceMinor,
+						basePriceMinor: item.basePriceMinor === null ? null : Number(item.basePriceMinor),
 						version: item.version,
 						archivedAt: item.archivedAt?.toISOString() || null
 					})),
 					deals: deals.map(d => ({
 						...d,
+						amountMinor: Number(d.amountMinor),
 						createdAt: d.createdAt.toISOString()
 					})),
 					lines: lines.map(l => ({ ...this.lineExport(l) })),
@@ -763,9 +767,9 @@ export class CommerceFinanceService {
 			name: l.name,
 			unit: l.unit,
 			quantity: l.quantity.toFixed(3),
-			unitPriceMinor: l.unitPriceMinor,
-			discountMinor: l.discountMinor,
-			totalMinor: l.totalMinor
+			unitPriceMinor: Number(l.unitPriceMinor),
+			discountMinor: Number(l.discountMinor),
+			totalMinor: Number(l.totalMinor)
 		};
 	}
 }

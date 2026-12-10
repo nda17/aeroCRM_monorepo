@@ -17,6 +17,14 @@ const valid = {
 describe('Sales analytics aggregate contract', () => {
 	it('accepts exact complete aggregates without PII, including zero-value deals', () => {
 		expect(parseSalesAnalytics(valid)).toEqual(valid)
+		const large = {
+			...valid,
+			items: [
+				{ ...valid.items[0], amountMinor: '9907919180215090100' },
+				...valid.items.slice(1)
+			]
+		}
+		expect(parseSalesAnalytics(large)).toEqual(large)
 		expect(
 			parseSalesAnalytics({
 				...valid,
@@ -74,7 +82,7 @@ describe('Sales analytics aggregate contract', () => {
 		{
 			...valid,
 			items: [
-				{ ...valid.items[0], amountMinor: Number.MAX_SAFE_INTEGER },
+				{ ...valid.items[0], amountMinor: Number.MAX_SAFE_INTEGER + 1 },
 				...valid.items.slice(1)
 			]
 		}

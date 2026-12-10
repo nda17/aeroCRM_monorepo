@@ -1,6 +1,7 @@
 'use client'
 
 import { useDirtyValue } from '@/shared/lib/dirty-form'
+import { parseRublesToMinor, salesAmountError } from '@/shared/lib/sales-money'
 
 import { canAcceptInbox } from '@/entities/crm-access'
 
@@ -39,12 +40,7 @@ const descriptions = {
 	WORKFLOW_DEPENDENCY_UNAVAILABLE:
 		'Один из сервисов временно недоступен. Подтверждённые шаги сохранены; повтор не создаст их заново.'
 }
-export const parseAcceptanceAmount = (value: string) => {
-	if (!/^\d{1,8}(?:[.,]\d{1,2})?$/.test(value.trim())) return null
-	const [whole, fraction = ''] = value.trim().replace(',', '.').split('.')
-	const minor = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-	return minor <= 2147483647n ? Number(minor) : null
-}
+export { parseRublesToMinor as parseAcceptanceAmount }
 
 export const InboxAcceptancePanel = ({
 	access,
@@ -396,6 +392,9 @@ const AcceptanceForm = ({
 	const [page, setPage] = useState(1)
 	const [title, setTitle] = useState(entry.title)
 	const [amount, setAmount] = useState('')
+	const [amountTouched, setAmountTouched] = useState(false)
+	const amountField = useRef<HTMLInputElement>(null)
+	const amountMinor = parseRublesToMinor(amount)
 	const [pipelineId, setPipelineId] = useState('')
 	const [stageId, setStageId] = useState('')
 	const [taskTitle, setTaskTitle] = useState('Связаться с клиентом')
@@ -457,11 +456,14 @@ const AcceptanceForm = ({
 	const submit = (event: FormEvent) => {
 		event.preventDefault()
 		if (!ready) return
-		const amountMinor = parseAcceptanceAmount(amount)
+		if (amountMinor === null) {
+			setAmountTouched(true)
+			amountField.current?.focus()
+			return
+		}
 		if (
 			!title.trim() ||
 			!taskTitle.trim() ||
-			amountMinor === null ||
 			!currentPipeline?.stages.some(
 				stage => stage.id === stageId && stage.state === 'OPEN'
 			) ||
@@ -469,7 +471,7 @@ const AcceptanceForm = ({
 			(mode === 'EXISTING' && !selected)
 		) {
 			toast.error(
-				'Проверьте контакт, воронку, этап, сумму и первое действие'
+				'Проверьте контакт, воронку, этап и первое действие'
 			)
 			return
 		}
@@ -683,6 +685,10 @@ const AcceptanceForm = ({
 				)}
 				<TextField
 					label="Сумма сделки, ₽"
+					ref={amountField}
+					error={amountTouched && amountMinor === null ? salesAmountError : undefined}
+					onBlur={() => setAmountTouched(true)}
+					onInvalid={() => setAmountTouched(true)}
 					inputMode="decimal"
 					required
 					placeholder="0"

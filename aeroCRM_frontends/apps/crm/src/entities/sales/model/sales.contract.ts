@@ -186,7 +186,6 @@ export const parseSalesDeal = (
 		value.currency !== 'RUB' ||
 		!Number.isSafeInteger(value.amountMinor) ||
 		Number(value.amountMinor) < 0 ||
-		Number(value.amountMinor) > 2147483647 ||
 		!isUuidV4(value.pipelineId) ||
 		!isUuidV4(value.stageId) ||
 		!['OPEN', 'WON', 'LOST'].includes(String(value.status)) ||

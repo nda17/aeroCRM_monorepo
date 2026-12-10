@@ -33,7 +33,7 @@ export class IntakeContactOperation {
 export class IntakeDealPayload {
 	@IsString() @MinLength(1) @MaxLength(200) @Matches(/\S/) title!: string;
 	@Equals('RUB') currency!: 'RUB';
-	@IsInt() @Min(0) @Max(2147483647) amountMinor!: number;
+	@IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) amountMinor!: number;
 	@IsUUID('4') @Matches(/^[0-9a-f-]+$/) pipelineId!: string;
 	@IsUUID('4') @Matches(/^[0-9a-f-]+$/) stageId!: string;
 	@ValidateIf((_object, value) => value !== null)

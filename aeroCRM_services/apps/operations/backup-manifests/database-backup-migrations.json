@@ -241,7 +241,7 @@
 			]
 		},
 		"crm-sales": {
-			"manifestSha256": "fd30a7ae7660256af498df25e863d183ddcdd7dbe2bca45176bd4ff9d344a618",
+			"manifestSha256": "e491e639acf36a3e03341d576f6a1e5e73ce949e9e375cd9d186795407691817",
 			"migrations": [
 				{
 					"name": "20260920000000_init_aerocrm",
@@ -294,6 +294,10 @@
 				{
 					"name": "20261016011000_sales_productivity_timeline_details",
 					"checksum": "c867b0580f87495d1fa493c45bb6bf71bab4df6bf598d76870ad893cb8322d39"
+				},
+				{
+					"name": "20261211010000_sales_money_bigint",
+					"checksum": "a52d6eccfb82e5ab63b27284a977dc3ca686dd62cd01e9a3c403c7c34df3c49b"
 				}
 			]
 		}

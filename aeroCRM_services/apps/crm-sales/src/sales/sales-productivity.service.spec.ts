@@ -65,8 +65,6 @@ function fixture() {
 				currentDeal = { ...currentDeal, ...data, version: Number(currentDeal.version) + 1, updatedAt: new Date() };
 				return { count: 1 };
 			}),
-			groupBy: jest.fn(async args => { void args; return [{ lossReasonId: reasonId, _count: { id: 2 }, _sum: { amountMinor: 500 } }]; }),
-			aggregate: jest.fn(async args => { void args; return { _count: { id: 1 }, _sum: { amountMinor: 300 } }; })
 		},
 		pipelineStage: {
 			findFirst: jest.fn(async ({ where }) => ({
@@ -218,6 +216,10 @@ describe('SalesService productivity transitions', () => {
 
 	it('reports current LOST rows with known dates and separates unknown dates', async () => {
 		const f = fixture();
+		f.tx.$queryRaw.mockResolvedValueOnce([
+			{ reasonId, unknownDate: false, count: 2n, amountMinor: '500' },
+			{ reasonId: null, unknownDate: true, count: 1n, amountMinor: '300' }
+		]);
 		const report = await f.service.lossReport(access, { workspaceId } as LossReportQuery);
 		expect(report).toMatchObject({
 			population: 'CURRENT_LOST',
@@ -225,9 +227,9 @@ describe('SalesService productivity transitions', () => {
 			reasons: [{ reasonId, title: 'Competitor', count: 2, amountMinor: 500 }],
 			unknownDate: { count: 1, amountMinor: 300 }
 		});
-		const knownFilter = (f.tx.deal.groupBy.mock.calls[0][0] as { where: { AND: unknown[] } }).where.AND[1] as { lostAt: unknown };
-		expect(knownFilter.lostAt).toEqual({ not: null });
-		const unknownFilter = (f.tx.deal.aggregate.mock.calls[0][0] as { where: { AND: unknown[] } }).where.AND[1] as { lostAt: unknown };
-		expect(unknownFilter.lostAt).toBeNull();
+		const sql = f.tx.$queryRaw.mock.calls[0][0];
+		expect(sql.sql).toContain("status = 'LOST'");
+		expect(sql.sql).toContain('lost_at IS NULL AS "unknownDate"');
+		expect(sql.values).toContain(workspaceId);
 	});
 });

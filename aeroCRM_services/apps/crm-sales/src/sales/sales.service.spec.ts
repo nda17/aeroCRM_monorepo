@@ -537,10 +537,13 @@ describe('SalesService security and workflow', () => {
 			forbidNonWhitelisted: true,
 			transform: true
 		});
+		await expect(pipe.transform({ ...create, amountMinor: 15_709_581_800 },
+			{ type: 'body', metatype: CreateDealDto })).resolves.toMatchObject({ amountMinor: 15_709_581_800 });
 		for (const payload of [
 			{ ...create, nextTask: undefined },
 			{ ...create, assignedToSubject: 'other' },
-			{ ...create, amountMinor: 1.5 }
+			{ ...create, amountMinor: 1.5 },
+			{ ...create, amountMinor: Number.MAX_SAFE_INTEGER + 1 }
 		])
 			await expect(
 				pipe.transform(payload, { type: 'body', metatype: CreateDealDto })

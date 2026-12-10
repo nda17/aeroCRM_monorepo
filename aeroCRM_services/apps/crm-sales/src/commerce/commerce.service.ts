@@ -20,9 +20,9 @@ import {
 	quantityMilli,
 	serializable,
 	string,
-	uuid,
-	MAX_MINOR
+	uuid
 } from './commerce-core';
+import { MAX_MINOR } from '../sales/sales-money';
 
 const txOptions = {
 	isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -584,6 +584,7 @@ export class CommerceService {
 	private catalogView(item: Prisma.CommerceCatalogItemGetPayload<object>) {
 		return {
 			...item,
+			basePriceMinor: item.basePriceMinor === null ? null : Number(item.basePriceMinor),
 			archivedAt: item.archivedAt?.toISOString() || null,
 			createdAt: item.createdAt.toISOString(),
 			updatedAt: item.updatedAt.toISOString()
@@ -734,9 +735,9 @@ export class CommerceService {
 			name: line.name,
 			unit: line.unit,
 			quantity: line.quantity.toFixed(3),
-			unitPriceMinor: line.unitPriceMinor,
-			discountMinor: line.discountMinor,
-			totalMinor: line.totalMinor
+			unitPriceMinor: Number(line.unitPriceMinor),
+			discountMinor: Number(line.discountMinor),
+			totalMinor: Number(line.totalMinor)
 		};
 	}
 	private async linesView(tx: Tx, access: SalesAccess, id: string) {
@@ -750,7 +751,7 @@ export class CommerceService {
 			dealId: id,
 			dealVersion: deal.version,
 			mode: deal.amountMode,
-			amountMinor: deal.amountMinor,
+			amountMinor: Number(deal.amountMinor),
 			items: items.map(i => this.lineView(i))
 		};
 	}
@@ -778,7 +779,7 @@ export class CommerceService {
 				const deal = await this.deal(tx, access, id, true);
 				if (deal.version !== body.expectedVersion) conflict();
 				const before = await this.linesView(tx, access, id);
-				let amount = 0;
+				let amount = 0n;
 				const rows = [] as Prisma.CommerceDealLineCreateManyInput[];
 				for (const [position, raw] of (body.lines as unknown[]).entries()) {
 					const line = object(raw);
@@ -792,10 +793,10 @@ export class CommerceService {
 					const price = minor(line.unitPriceMinor, 'Цена')!;
 					const discount = minor(line.discountMinor ?? 0, 'Скидка')!;
 					const total = lineTotal(quantity, price, discount);
-					amount += total;
+					amount += BigInt(total);
 					if (amount > MAX_MINOR)
 						throw new BadRequestException(
-							'Сумма сделки превышает 21 474 836,47 ₽'
+							'Сумма сделки превышает 90 071 992 547 409,91 ₽'
 						);
 					const catalogItemId =
 						line.catalogItemId === undefined || line.catalogItemId === null
@@ -833,7 +834,7 @@ export class CommerceService {
 					});
 				}
 				if (rows.length === 0)
-					amount = minor(body.manualAmountMinor ?? 0, 'Ручная сумма')!;
+					amount = BigInt(minor(body.manualAmountMinor ?? 0, 'Ручная сумма')!);
 				if (new Set(rows.map(r => r.id)).size !== rows.length)
 					throw new BadRequestException('Повтор идентификатора строки');
 				const existingIds = rows
