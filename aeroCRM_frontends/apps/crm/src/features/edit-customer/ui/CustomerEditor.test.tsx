@@ -428,6 +428,34 @@ const mount = (canWrite = true, id?: string, initialName?: string) => {
 	return { onSaved, onClose }
 }
 describe('CustomerEditor', () => {
+	it('capitalizes legal forms at word boundaries and preserves a manual edit', async () => {
+		mount()
+		const name = screen.getByRole('textbox', { name: 'Имя' })
+		for (const value of ['и', 'Ип', 'Ип ', 'ИП и', 'ИП Иванов']) {
+			fireEvent.change(name, { target: { value } })
+		}
+		expect(name).toHaveProperty('value', 'ИП Иванов')
+		fireEvent.change(name, { target: { value: 'ИП Иванов ооо' } })
+		fireEvent.change(name, { target: { value: 'ИП Иванов ооо«' } })
+		expect(name).toHaveProperty('value', 'ИП Иванов ООО«')
+		fireEvent.change(name, { target: { value: 'ип Иванов ООО«Ромашка»' } })
+		fireEvent.blur(name)
+		submitEditor()
+		await waitFor(() => expect(mutateCustomer).toHaveBeenCalledOnce())
+		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields.name).toBe(
+			'ип Иванов ООО«Ромашка»'
+		)
+	})
+	it('capitalizes a trailing legal form without changing substrings of other words', async () => {
+		mount()
+		const name = screen.getByRole('textbox', { name: 'Имя' })
+		fireEvent.change(name, { target: { value: 'ипотека ао' } })
+		submitEditor()
+		await waitFor(() => expect(mutateCustomer).toHaveBeenCalledOnce())
+		expect(vi.mocked(mutateCustomer).mock.calls[0][1].fields.name).toBe(
+			'Ипотека АО'
+		)
+	})
 	it('formats pasted local phones and sends E164 with the saved contact to the caller', async () => {
 		const callbacks = mount(true, undefined, 'Новый клиент из сделки')
 		expect(screen.getByRole('textbox', { name: 'Имя' })).toHaveProperty(
