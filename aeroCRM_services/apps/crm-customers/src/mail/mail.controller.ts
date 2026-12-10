@@ -41,6 +41,7 @@ import {
 	MailSendDto,
 	MailUploadDto,
 	MailNotificationsQuery,
+	MailNotificationsReadAllDto,
 	MailNotificationReadDto
 } from './mail.dto';
 import { MAIL_LIMITS } from './mail.config';
@@ -141,6 +142,22 @@ export class MailController {
 					throw new ForbiddenException();
 			}
 		);
+	}
+
+	@Put('notifications/read-all')
+	@Header('Cache-Control', 'no-store')
+	async readAllNotifications(
+		@Headers('authorization') token: string | undefined,
+		@Body() dto: MailNotificationsReadAllDto
+	) {
+		const authority = await this.mail.authority(token, dto.workspaceId);
+		const result = await this.mail.readAllNotifications(authority, dto);
+		if (
+			JSON.stringify(await this.mail.authority(token, dto.workspaceId)) !==
+			JSON.stringify(authority)
+		)
+			throw new ForbiddenException();
+		return result;
 	}
 
 	@Put('notifications/:id/read')

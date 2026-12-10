@@ -2,6 +2,8 @@ import { Transform, Type } from "class-transformer";
 import {
   Equals,
   IsBoolean,
+  IsDateString,
+  Matches,
   IsInt,
   IsOptional,
   IsString,
@@ -44,6 +46,14 @@ export class SendMessageDto extends ChatCommandDto {
 }
 export class ReadChatDto extends ChatCommandDto {
   @IsInt() @Min(0) @Max(2147483647) throughSequence!: number;
+}
+
+export class ChatNotificationsReadAllDto {
+  @Equals(1) schemaVersion!: 1;
+  @IsUUID("4") workspaceId!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  @IsDateString({ strict: true, strictSeparator: true })
+  throughAt!: string;
 }
 
 export class NotificationQueryDto {

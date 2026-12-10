@@ -44,6 +44,7 @@ import {
 	MailQueryDto,
 	MailMessagesQuery,
 	MailNotificationsQuery,
+	MailNotificationsReadAllDto,
 	MailNotificationReadDto
 } from './mail.dto';
 export type MailTx = Prisma.TransactionClient;
@@ -1706,6 +1707,48 @@ export class MailService {
 			{ isolationLevel: 'RepeatableRead' }
 		);
 	}
+	async readAllNotifications(
+		a: MailAuthority,
+		dto: MailNotificationsReadAllDto
+	) {
+		if (dto.workspaceId !== a.customer.workspaceId)
+			throw new ForbiddenException();
+		const now = new Date();
+		const through = new Date(
+			Math.min(now.getTime(), Date.parse(dto.throughAt))
+		);
+		const updated = await this.prisma.$transaction(
+			async (tx) => {
+				const scope = await this.notificationScope(a, tx);
+				const reader = {
+					recipientSubject: a.customer.subject,
+					recipientMembershipId: a.membershipId
+				};
+				const rows = await tx.mailNotification.findMany({
+					where: {
+						...scope,
+						createdAt: { lte: through },
+						reads: { none: { ...reader, readAt: { not: null } } }
+					},
+					select: { id: true }
+				});
+				if (!rows.length) return 0;
+				return tx.$executeRaw`
+				INSERT INTO crm_customers.mail_notification_reads
+					(workspace_id,notification_id,recipient_subject,recipient_membership_id,read_at)
+				SELECT ${dto.workspaceId}::uuid, ids.id::uuid, ${reader.recipientSubject},
+					${reader.recipientMembershipId}::uuid, ${now}
+				FROM jsonb_array_elements_text(${JSON.stringify(rows.map((row) => row.id))}::jsonb) AS ids(id)
+				ORDER BY ids.id
+				ON CONFLICT (notification_id,recipient_subject,recipient_membership_id) DO UPDATE
+				SET read_at=EXCLUDED.read_at WHERE mail_notification_reads.read_at IS NULL
+			`;
+			},
+			{ isolationLevel: 'RepeatableRead' }
+		);
+		return { schemaVersion: 1, workspaceId: dto.workspaceId, updated };
+	}
+
 	async readNotification(
 		a: MailAuthority,
 		id: string,

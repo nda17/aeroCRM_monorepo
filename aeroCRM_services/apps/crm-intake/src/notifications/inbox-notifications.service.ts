@@ -11,6 +11,7 @@ import { CrmIntakePrismaService } from '../prisma/crm-intake-prisma.service';
 import { sharedIntakeEntryScope } from '../intake/intake.service';
 import type {
 	InboxNotificationsQuery,
+	InboxNotificationsReadAllDto,
 	InboxNotificationReadDto,
 	InboxNotificationEntryReadDto
 } from './inbox-notifications.dto';
@@ -68,6 +69,45 @@ export class InboxNotificationsService {
 			},
 			{ isolationLevel: 'RepeatableRead' }
 		);
+	}
+	async readAll(
+		access: IntakeAuthorization,
+		dto: InboxNotificationsReadAllDto
+	) {
+		const scope = this.scope(access, dto.workspaceId);
+		const now = new Date();
+		const through = new Date(
+			Math.min(now.getTime(), Date.parse(dto.throughAt))
+		);
+		const updated = await this.prisma.$transaction(
+			async (tx) => {
+				const rows = await tx.inboxNotification.findMany({
+					where: {
+						...scope,
+						createdAt: { lte: through },
+						reads: {
+							none: {
+								recipientSubject: access.subject,
+								readAt: { not: null }
+							}
+						}
+					},
+					select: { id: true }
+				});
+				if (!rows.length) return 0;
+				return tx.$executeRaw`
+				INSERT INTO crm_intake.inbox_notification_reads
+					(workspace_id,notification_id,recipient_subject,read_at)
+				SELECT ${dto.workspaceId}::uuid, ids.id::uuid, ${access.subject}, ${now}
+				FROM jsonb_array_elements_text(${JSON.stringify(rows.map((row) => row.id))}::jsonb) AS ids(id)
+				ORDER BY ids.id
+				ON CONFLICT (notification_id,recipient_subject) DO UPDATE
+				SET read_at=EXCLUDED.read_at WHERE inbox_notification_reads.read_at IS NULL
+			`;
+			},
+			{ isolationLevel: 'RepeatableRead' }
+		);
+		return { schemaVersion: 1, workspaceId: dto.workspaceId, updated };
 	}
 	async setRead(
 		access: IntakeAuthorization,

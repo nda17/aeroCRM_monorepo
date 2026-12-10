@@ -20,6 +20,7 @@ import {
 	SupportHistoryDto,
 	SupportMessageDto,
 	SupportNotificationSettingsDto,
+	SupportNotificationsReadAllDto,
 	SupportNotificationsQuery,
 	SupportStatusDto
 } from './support-web.dto';
@@ -168,7 +169,8 @@ export class SupportConversationsService {
 	) {
 		const joins = Prisma.sql`FROM support.web_messages m JOIN support.web_conversations c ON c.id=m.conversation_id
    LEFT JOIN support.web_read_states r ON r.conversation_id=c.id AND r.reader_subject=${actor.subject}`;
-		const scope = Prisma.sql`c.author_subject=${actor.subject} AND m.sender_kind::text='OPERATOR'`;
+		const scope = Prisma.sql`c.author_subject=${actor.subject} AND m.sender_kind::text='OPERATOR'
+			${dto.workspaceId ? Prisma.sql`AND c.workspace_id=${dto.workspaceId}::uuid` : Prisma.empty}`;
 		const unread = Prisma.sql`m.sequence>COALESCE(r.through_sequence,0)`;
 		return this.prisma.$transaction(
 			async tx => {
@@ -202,6 +204,43 @@ export class SupportConversationsService {
 			},
 			{ isolationLevel: 'RepeatableRead' }
 		);
+	}
+	async notificationWorkspace(
+		actor: SupportActor,
+		token: string,
+		workspaceId: string
+	) {
+		const author = await this.identity.author(token, workspaceId);
+		assertSupportActor(actor, author.subject);
+	}
+	async readAllNotifications(
+		dto: SupportNotificationsReadAllDto,
+		actor: SupportActor
+	) {
+		const now = new Date();
+		const through = new Date(
+			Math.min(now.getTime(), Date.parse(dto.throughAt))
+		);
+		const updated = await this.prisma.$executeRaw`
+			WITH received AS (
+				SELECT c.id AS conversation_id,m.sequence,m.created_at,
+					min(m.sequence) FILTER (WHERE m.created_at>${through})
+						OVER (PARTITION BY c.id) AS first_new
+				FROM support.web_conversations c JOIN support.web_messages m ON m.conversation_id=c.id
+				WHERE c.workspace_id=${dto.workspaceId}::uuid AND c.author_subject=${actor.subject}
+					AND m.sender_kind::text='OPERATOR'
+			)
+			INSERT INTO support.web_read_states
+				(id,conversation_id,reader_subject,through_sequence,updated_at)
+			SELECT gen_random_uuid(),conversation_id,${actor.subject},max(sequence),${now}
+			FROM received
+			WHERE created_at<=${through} AND (first_new IS NULL OR sequence<first_new)
+			GROUP BY conversation_id ORDER BY conversation_id
+			ON CONFLICT (conversation_id,reader_subject) DO UPDATE
+			SET through_sequence=EXCLUDED.through_sequence,updated_at=EXCLUDED.updated_at
+			WHERE web_read_states.through_sequence<EXCLUDED.through_sequence
+		`;
+		return { schemaVersion: 1, workspaceId: dto.workspaceId, updated };
 	}
 	async unreadCount(actor: SupportActor, operator = false) {
 		const rows = await this.prisma.$queryRaw<Array<{ count: bigint }>>(

@@ -190,7 +190,10 @@
 	}
 }
 .overdueCard {
-	@apply border-l-4 border-l-crm-danger;
+	@apply border-l-4 border-l-crm-danger bg-crm-danger/20;
+}
+.overdueRow > td {
+	@apply bg-crm-danger/20;
 }
 .overdueRow > td:first-child {
 	@apply border-l-4 border-l-crm-danger;

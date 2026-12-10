@@ -51,7 +51,7 @@ export async function listCrmNotifications(
 			unreadOnly: String(unreadOnly),
 			...(source !== 'support'
 				? { workspaceId, pageSize: '10' }
-				: { limit: '10' })
+				: { workspaceId, limit: '10' })
 		}
 	})
 	if (
@@ -176,4 +176,42 @@ export async function readCrmNotification(
 	)
 		throw invalidContractError()
 	return value
+}
+
+const notificationReadAllUrls = {
+	tasks: '/crm/sales/notifications/read-all',
+	intake: '/crm/intake/notifications/read-all',
+	chat: '/crm/access/chat/notifications/read-all',
+	mail: '/crm/customers/mail/notifications/read-all',
+	support: '/support/notifications/read-all'
+}
+
+export async function readAllCrmNotifications(
+	source: keyof typeof notificationReadAllUrls,
+	token: string,
+	workspaceId: string,
+	throughAt: string,
+	actorMembershipId: string | null
+) {
+	const value = await authenticatedRequest({
+		accessToken: token,
+		method: 'PUT',
+		url: notificationReadAllUrls[source],
+		data: {
+			workspaceId,
+			throughAt,
+			...(source === 'tasks'
+				? { actorMembershipId }
+				: { schemaVersion: 1 })
+		}
+	})
+	if (
+		!isRecord(value) ||
+		!hasExactKeys(value, ['schemaVersion', 'workspaceId', 'updated']) ||
+		value.schemaVersion !== 1 ||
+		value.workspaceId !== workspaceId ||
+		!Number.isSafeInteger(value.updated) ||
+		Number(value.updated) < 0
+	)
+		throw invalidContractError()
 }

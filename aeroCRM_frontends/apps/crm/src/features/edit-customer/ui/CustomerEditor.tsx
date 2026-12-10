@@ -40,7 +40,7 @@ import {
 	useQuery,
 	useQueryClient
 } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import toast from 'react-hot-toast'
 import styles from './CustomerEditor.module.scss'
@@ -76,6 +76,33 @@ interface Draft {
 	timeZone: string
 	preferredCallStart: string
 	preferredCallEnd: string
+}
+
+const capitalizeCustomerName = (value: string) =>
+	value.replace(/^\s*[а-яёa-z]/i, prefix => prefix.toUpperCase())
+
+const capitalizeLegalForm = (value: string) =>
+	value.replace(
+		/(^|\s)(ип|ооо|ао|зао|пао)$/i,
+		(_, space, word) => space + word.toUpperCase()
+	)
+
+const capitalizeInsertedName = (value: string, prefix: string) => {
+	const atWordStart = (offset: number, space: string) =>
+		offset > 0 || !!space || !prefix || /\s$/.test(prefix)
+	return value
+		.replace(
+			/(^|\s)(ип|ооо|ао|зао|пао)(?=[\s"«])/gi,
+			(match, space, word, offset) =>
+				atWordStart(offset, space) ? space + word.toUpperCase() : match
+		)
+		.replace(
+			/(^|\s)(ип\s+)([а-яёa-z])/gi,
+			(match, space, legalForm, firstLetter, offset) =>
+				atWordStart(offset, space)
+					? space + legalForm + firstLetter.toUpperCase()
+					: match
+		)
 }
 
 export const CustomerEditor = (props: EditorProps) => {
@@ -359,6 +386,12 @@ const CustomerForm = ({
 		['unauthorized', 'forbidden'].includes(mutation.error.kind)
 	const locked = memory.locked
 	const editable = canWrite && !locked && !authorizationDenied
+	const pendingName = useRef<string | null>(null)
+	const nameField = form.register('name', {
+		validate: value => !!value.trim() || 'Укажите имя или название'
+	})
+	const completeCustomerName = (name: string) =>
+		!id && pendingName.current === name ? capitalizeLegalForm(name) : name
 	const close = () => {
 		if (locked) {
 			toast(
@@ -403,7 +436,7 @@ const CustomerForm = ({
 					commandId: crypto.randomUUID(),
 					...(record ? { expectedVersion: record.version } : {}),
 					fields: {
-						name: draft.name.trim(),
+						name: completeCustomerName(draft.name).trim(),
 						notes: nullable(draft.notes),
 						teamId: record?.teamId ?? null,
 						...(kind === 'contacts'
@@ -566,9 +599,50 @@ const CustomerForm = ({
 					maxLength={200}
 					readOnly={!editable}
 					error={form.formState.errors.name?.message}
-					{...form.register('name', {
-						validate: value => !!value.trim() || 'Укажите имя или название'
-					})}
+					{...nameField}
+					onChange={event => {
+						const input = event.currentTarget
+						const previous = form.getValues('name')
+						const value = input.value
+						const end = input.selectionStart ?? value.length
+						const added = value.length - previous.length
+						const start = end - added
+						const prefix = value.slice(0, start)
+						const inserted = value.slice(start, end)
+						pendingName.current = null
+						if (
+							!id &&
+							editable &&
+							!(event.nativeEvent as InputEvent).isComposing &&
+							added > 0 &&
+							start >= 0 &&
+							prefix + value.slice(end) === previous
+						) {
+							let nextPrefix = prefix
+							let nextInput = capitalizeInsertedName(inserted, prefix)
+							if (!previous.trim() || /(^|\s)ип\s+$/i.test(prefix))
+								nextInput = capitalizeCustomerName(nextInput)
+							if (/^[\s"«]/.test(inserted))
+								nextPrefix = capitalizeLegalForm(prefix)
+							const next = nextPrefix + nextInput + value.slice(end)
+							if (next !== value) {
+								input.value = next
+								input.setSelectionRange(end, end)
+							}
+							if (end === value.length) pendingName.current = next
+						}
+						void nameField.onChange(event)
+					}}
+					onBlur={event => {
+						const input = event.currentTarget
+						const next = completeCustomerName(input.value)
+						if (next !== input.value) {
+							input.value = next
+							void nameField.onChange(event)
+						}
+						pendingName.current = null
+						void nameField.onBlur(event)
+					}}
 				/>
 				{kind === 'contacts' ? (
 					<>
