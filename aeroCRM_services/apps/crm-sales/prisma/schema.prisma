@@ -140,7 +140,7 @@ model Deal {
   version           Int                   @default(1)
   title             String                @db.VarChar(200)
   currency          String                @default("RUB") @db.Char(3)
-  amountMinor       Int                   @map("amount_minor")
+  amountMinor       BigInt                @map("amount_minor")
   amountMode        String                @default("MANUAL") @map("amount_mode") @db.VarChar(8)
   pipelineId        String                @map("pipeline_id") @db.Uuid
   stageId           String                @map("stage_id") @db.Uuid
@@ -225,7 +225,7 @@ model CommerceCatalogItem {
   kind String @db.VarChar(8)
   name String @db.VarChar(200)
   unit String @db.VarChar(32)
-  basePriceMinor Int? @map("base_price_minor")
+  basePriceMinor BigInt? @map("base_price_minor")
   archivedAt DateTime? @map("archived_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -248,9 +248,9 @@ model CommerceDealLine {
   name String @db.VarChar(200)
   unit String @db.VarChar(32)
   quantity Decimal @db.Decimal(18, 3)
-  unitPriceMinor Int @map("unit_price_minor")
-  discountMinor Int @map("discount_minor")
-  totalMinor Int @map("total_minor")
+  unitPriceMinor BigInt @map("unit_price_minor")
+  discountMinor BigInt @map("discount_minor")
+  totalMinor BigInt @map("total_minor")
   createdAt DateTime @default(now()) @map("created_at")
   deal Deal @relation(fields: [dealId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
   catalogItem CommerceCatalogItem? @relation(fields: [catalogItemId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
@@ -283,7 +283,7 @@ model CommercePayment {
   workspaceId String @map("workspace_id") @db.Uuid
   dealId String @map("deal_id") @db.Uuid
   kind String @db.VarChar(16)
-  amountMinor Int @map("amount_minor")
+  amountMinor BigInt @map("amount_minor")
   occurredAt DateTime @map("occurred_at")
   comment String @db.VarChar(1000)
   correctsPaymentId String? @unique @map("corrects_payment_id") @db.Uuid

@@ -188,13 +188,13 @@ export interface CommerceImportApplyResult {
 	unchanged: number
 }
 
-const MAX_MINOR = 2_147_483_647
+const MAX_INT32 = 2_147_483_647
 const isSafeNumber = (value: unknown): value is number =>
 	typeof value === 'number' && Number.isSafeInteger(value)
 const isVersion = (value: unknown): value is number =>
 	Number.isSafeInteger(value) &&
 	Number(value) > 0 &&
-	Number(value) <= MAX_MINOR
+	Number(value) <= MAX_INT32
 export const MAX_NEXT_ACTION_DELAY_HOURS = 2160
 const parseNextActionTemplate = (
 	value: unknown
@@ -249,8 +249,9 @@ export const parsePipelineNextActionTemplates = (
 const isCounter = (value: unknown): value is number =>
 	Number.isSafeInteger(value) &&
 	Number(value) >= 0 &&
-	Number(value) <= MAX_MINOR
-const isMinor = (value: unknown): value is number => isCounter(value)
+	Number(value) <= MAX_INT32
+const isMinor = (value: unknown): value is number =>
+	isSafeNumber(value) && value >= 0
 const isMultilineText = (value: unknown, max: number) =>
 	typeof value === 'string' &&
 	value.length <= max &&
@@ -508,7 +509,6 @@ const parseDealLine = (value: unknown): CommerceDealLine | null => {
 		(quantityMilli(value.quantity) * BigInt(value.unitPriceMinor) + 500n) /
 		1000n
 	if (
-		gross > BigInt(MAX_MINOR) ||
 		BigInt(value.discountMinor) > gross ||
 		BigInt(value.totalMinor) !== gross - BigInt(value.discountMinor)
 	)
@@ -550,7 +550,7 @@ export const parseDealCommerce = (
 	if (
 		items.some(item => !item) ||
 		new Set(items.map(item => item?.id)).size !== items.length ||
-		total > BigInt(MAX_MINOR) ||
+		total > BigInt(Number.MAX_SAFE_INTEGER) ||
 		(value.mode === 'LINES' && total !== BigInt(value.amountMinor))
 	)
 		return null
@@ -600,7 +600,6 @@ const parseQuoteLine = (value: unknown): CommerceQuoteLine | null => {
 		(quantityMilli(value.quantity) * BigInt(value.unitPriceMinor) + 500n) /
 		1000n
 	if (
-		gross > BigInt(MAX_MINOR) ||
 		BigInt(value.discountMinor) > gross ||
 		BigInt(value.totalMinor) !== gross - BigInt(value.discountMinor)
 	)
@@ -666,7 +665,7 @@ export const parseCommerceQuote = (
 	if (
 		lines.some(line => !line) ||
 		new Set(lines.map(line => line?.id)).size !== lines.length ||
-		sum > BigInt(MAX_MINOR) ||
+		sum > BigInt(Number.MAX_SAFE_INTEGER) ||
 		sum !== BigInt(value.snapshot.amountMinor)
 	)
 		return null
@@ -758,7 +757,8 @@ const parsePayment = (value: unknown): CommercePayment | null => {
 		!['RECEIPT', 'REFUND', 'VOID_RECEIPT', 'VOID_REFUND'].includes(
 			String(value.kind)
 		) ||
-		!isVersion(value.amountMinor) ||
+		!isMinor(value.amountMinor) ||
+		value.amountMinor === 0 ||
 		!isIsoDate(value.occurredAt) ||
 		typeof value.comment !== 'string' ||
 		value.comment.length > 1000 ||
@@ -827,14 +827,14 @@ export const parseDealCommercePayments = (
 		(sum, item) =>
 			sum +
 			(item?.kind === 'RECEIPT' || item?.kind === 'VOID_REFUND'
-				? Number(item.amountMinor)
-				: -Number(item?.amountMinor ?? 0)),
-		0
+				? BigInt(item.amountMinor)
+				: -BigInt(item?.amountMinor ?? 0)),
+		0n
 	)
 	if (
-		net !== value.netPaidMinor ||
-		Math.max(Number(value.amountMinor) - net, 0) !== value.balanceMinor ||
-		Math.max(net - Number(value.amountMinor), 0) !== value.overpaidMinor
+		net !== BigInt(value.netPaidMinor) ||
+		Math.max(value.amountMinor - value.netPaidMinor, 0) !== value.balanceMinor ||
+		Math.max(value.netPaidMinor - value.amountMinor, 0) !== value.overpaidMinor
 	)
 		return null
 	return {
@@ -871,9 +871,7 @@ export const parseCommerceAnalytics = (
 		!isBigMoney(value.dealValueMinor) ||
 		!isBigMoney(value.receiptsMinor) ||
 		!isBigMoney(value.refundsMinor) ||
-		!isBigMoney(value.netPaidMinor) ||
-		BigInt(value.receiptsMinor) - BigInt(value.refundsMinor) !==
-			BigInt(value.netPaidMinor)
+		(BigInt(value.receiptsMinor) - BigInt(value.refundsMinor)).toString() !== value.netPaidMinor
 	)
 		return null
 	return value as unknown as CommerceAnalytics

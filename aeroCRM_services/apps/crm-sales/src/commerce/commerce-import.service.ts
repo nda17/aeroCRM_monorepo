@@ -7,7 +7,8 @@ import {
 import { Prisma } from '@prisma/crm-sales-client';
 import { CrmSalesPrismaService } from '../prisma/crm-sales-prisma.service';
 import type { SalesAccess } from '../sales/sales-access';
-import { conflict, hash, lock, minor, object, serializable, string, uuid } from './commerce-core';
+import { conflict, hash, lock, object, serializable, string, uuid } from './commerce-core';
+import { parseRublesToMinor } from '../sales/sales-money';
 import { parseImportFile } from '../imports/import-parser';
 
 type ImportRow = {
@@ -37,7 +38,7 @@ export class CommerceImportService {
 		kind: string;
 		name: string;
 		unit: string;
-		basePriceMinor: number | null;
+		basePriceMinor: bigint | null;
 		version: number;
 		archivedAt: Date | null;
 	}) {
@@ -47,7 +48,7 @@ export class CommerceImportService {
 			kind: item.kind,
 			name: item.name,
 			unit: item.unit,
-			basePriceMinor: item.basePriceMinor,
+			basePriceMinor: item.basePriceMinor === null ? null : Number(item.basePriceMinor),
 			version: item.version,
 			archivedAt: item.archivedAt?.toISOString() || null
 		};
@@ -111,16 +112,8 @@ export class CommerceImportService {
 				: '';
 			let basePriceMinor: number | null = null;
 			if (priceText) {
-				const match = priceText.replace(',', '.').match(/^(\d{1,8})(?:\.(\d{1,2}))?$/);
-				if (!match) errors.push('Некорректная цена');
-				else {
-					const value = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
-					try {
-						basePriceMinor = minor(value, 'Цена');
-					} catch {
-						errors.push('Цена превышает предел');
-					}
-				}
+				basePriceMinor = parseRublesToMinor(priceText);
+				if (basePriceMinor === null) errors.push('Некорректная цена или превышен предел суммы');
 			}
 			if (!code || code.length > 100) errors.push('Код обязателен, не более 100 символов');
 			if (/[\x00-\x1f\x7f]/.test(code)) errors.push('Код содержит управляющие символы');
@@ -147,7 +140,7 @@ export class CommerceImportService {
 				old.kind === normalizedKind &&
 				old.name === name &&
 				old.unit === unit &&
-				(basePriceMinor === null || old.basePriceMinor === basePriceMinor);
+				(basePriceMinor === null || old.basePriceMinor === BigInt(basePriceMinor));
 			rows.push({
 				row: line,
 				code,

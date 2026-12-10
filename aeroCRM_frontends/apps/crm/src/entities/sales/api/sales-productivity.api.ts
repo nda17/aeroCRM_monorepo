@@ -1,3 +1,4 @@
+import { isSalesAggregate } from '@/shared/lib/sales-money'
 import {
 	authenticatedRequest,
 	AuthenticatedApiError,
@@ -54,14 +55,14 @@ export interface LossReport {
 	currency: 'RUB'
 	population: 'CURRENT_LOST'
 	period: { basis: 'LOST_AT'; from: string | null; to: string | null }
-	totals: { count: number; amountMinor: number }
+	totals: { count: number; amountMinor: number | string }
 	reasons: {
 		reasonId: string | null
 		title: string
 		count: number
-		amountMinor: number
+		amountMinor: number | string
 	}[]
-	unknownDate: { count: number; amountMinor: number }
+	unknownDate: { count: number; amountMinor: number | string }
 }
 export interface AssignmentSelection {
 	schemaVersion: 1
@@ -198,7 +199,7 @@ export const parseDealLoss = (
 const totals = (value: unknown) =>
 	exact(value, ['count', 'amountMinor']) &&
 	integer(value.count) &&
-	integer(value.amountMinor) &&
+	isSalesAggregate(value.amountMinor) &&
 	(value.count !== 0 || value.amountMinor === 0)
 export const validLossReportQuery = (query: LossReportQuery) =>
 	(query.pipelineId === undefined || isUuidV4(query.pipelineId)) &&
@@ -241,26 +242,26 @@ export const parseLossReport = (
 		return null
 	const seen = new Set<string | null>()
 	let count = 0,
-		amount = 0
+		amount = 0n
 	for (const row of value.reasons) {
 		if (
 			!exact(row, ['reasonId', 'title', 'count', 'amountMinor']) ||
 			!(row.reasonId === null || isUuidV4(row.reasonId)) ||
 			!title(row.title) ||
 			!integer(row.count, 1) ||
-			!integer(row.amountMinor) ||
+			!isSalesAggregate(row.amountMinor) ||
 			seen.has(row.reasonId as string | null)
 		)
 			return null
 		seen.add(row.reasonId as string | null)
 		count += Number(row.count)
-		amount += Number(row.amountMinor)
+		amount += BigInt(row.amountMinor)
 	}
 	return isRecord(value.totals) &&
 		integer(count) &&
-		integer(amount) &&
 		value.totals.count === count &&
-		value.totals.amountMinor === amount
+		isSalesAggregate(value.totals.amountMinor) &&
+		BigInt(value.totals.amountMinor) === amount
 		? (value as unknown as LossReport)
 		: null
 }

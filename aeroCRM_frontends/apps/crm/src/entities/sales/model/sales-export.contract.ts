@@ -66,7 +66,6 @@ export const isSalesExportDeal = (
 		value.currency !== 'RUB' ||
 		!Number.isSafeInteger(value.amountMinor) ||
 		Number(value.amountMinor) < 0 ||
-		Number(value.amountMinor) > 2147483647 ||
 		!['OPEN', 'WON', 'LOST'].includes(String(value.status)) ||
 		!(value.archivedAt === null || isIsoDate(value.archivedAt)) ||
 		!isIsoDate(value.createdAt) ||

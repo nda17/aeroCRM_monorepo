@@ -71,7 +71,7 @@ describe('Sales exact contracts', () => {
 		{ ...deal, status: 'WON' },
 		{ ...deal, amountMinor: 0.5 },
 		{ ...deal, amountMinor: -1 },
-		{ ...deal, amountMinor: 2147483648 },
+		{ ...deal, amountMinor: Number.MAX_SAFE_INTEGER + 1 },
 		{ ...deal, version: 0 },
 		{ ...deal, createdAt: '2026-09-05T10:00:00Z' },
 		{ ...deal, nextTask: { ...task, workspaceId: contactId } },

@@ -285,7 +285,7 @@ describe('commerce exact contracts', () => {
 		{ ...catalogItem, workspaceId: dealId },
 		{ ...catalogItem, id: dealId },
 		{ ...catalogItem, basePriceMinor: -1 },
-		{ ...catalogItem, basePriceMinor: 2_147_483_648 },
+		{ ...catalogItem, basePriceMinor: Number.MAX_SAFE_INTEGER + 1 },
 		{ ...catalogItem, basePriceMinor: 1.5 },
 		{ ...catalogItem, version: 0 },
 		{ ...catalogItem, archivedAt: 'yesterday' },
@@ -336,7 +336,7 @@ describe('commerce exact contracts', () => {
 	it.each([
 		{ ...dealCommerce, extra: true },
 		{ ...dealCommerce, dealId: itemId },
-		{ ...dealCommerce, amountMinor: 2_147_483_648 },
+		{ ...dealCommerce, amountMinor: Number.MAX_SAFE_INTEGER + 1 },
 		{ ...dealCommerce, dealVersion: 0 },
 		{ ...dealCommerce, items: [{ ...line, extra: true }] },
 		{ ...dealCommerce, items: [{ ...line, id: itemId }, line] },
@@ -346,7 +346,7 @@ describe('commerce exact contracts', () => {
 		{ ...dealCommerce, items: [{ ...line, quantity: '1.0000' }] },
 		{
 			...dealCommerce,
-			items: [{ ...line, unitPriceMinor: 2_147_483_648 }]
+			items: [{ ...line, unitPriceMinor: Number.MAX_SAFE_INTEGER + 1 }]
 		},
 		{ ...dealCommerce, items: [{ ...line, discountMinor: 126 }] },
 		{ ...dealCommerce, items: [{ ...line, totalMinor: 99 }] },

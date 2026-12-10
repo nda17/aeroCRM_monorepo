@@ -20,6 +20,7 @@ import { ReminderActorClient } from '../reminders/reminder-actor.client';
 import type { SalesAssignmentDto } from './sales-assignment.dto';
 import type { LossReportQuery, TransitionDealV2Dto } from './sales-productivity.dto';
 import { CrmSalesPrismaService } from '../prisma/crm-sales-prisma.service';
+import { activeMoneyReportScope, aggregateMinor, amountsByLossReason, amountsByStatus, type StatusAmount } from './sales-money';
 import { UUID, SalesAccessClient, type SalesAccess } from './sales-access';
 import { SalesContextClient } from './sales-context.client';
 import { SalesContactClient } from './sales-contact.client';
@@ -87,7 +88,7 @@ function dealDto(deal: DealWithNextAction) {
 		version: deal.version,
 		title: deal.title,
 		currency: 'RUB' as const,
-		amountMinor: deal.amountMinor,
+		amountMinor: Number(deal.amountMinor),
 		pipelineId: deal.pipelineId,
 		stageId: deal.stageId,
 		status: deal.status,
@@ -186,18 +187,13 @@ function attentionWhere(
 			: {})
 	};
 }
-type AnalyticsGroup = {
-	status: string;
-	_count: { id: number };
-	_sum: { amountMinor: number | null };
-};
-function analyticsItems(rows: AnalyticsGroup[]) {
+function analyticsItems(rows: StatusAmount[]) {
 	return (['OPEN', 'WON', 'LOST'] as const).map(status => {
 		const row = rows.find(item => item.status === status);
 		return {
 			status,
-			count: row?._count.id || 0,
-			amountMinor: row?._sum.amountMinor || 0
+			count: Number(row?.count ?? 0),
+			amountMinor: aggregateMinor(BigInt(row?.amountMinor ?? 0))
 		};
 	});
 }
@@ -728,22 +724,10 @@ export class SalesService {
 		const base: Prisma.DealWhereInput = {
 			AND: [salesScope(access), { archivedAt: null, pipelineId }]
 		};
-		const aggregate = (
-			transaction: Pick<Prisma.TransactionClient, 'deal'>,
-			where: Prisma.DealWhereInput
-		) =>
-			transaction.deal.groupBy({
-				by: ['status'],
-				where,
-				_count: { id: true },
-				_sum: { amountMinor: true }
-			});
+		const moneyScope = activeMoneyReportScope(access, pipelineId);
 		// Old callers validate exact response keys. Only an explicit opt-in expands the report.
 		if (query?.details !== 'true') {
-			const rows = await aggregate(
-				this.prisma,
-				period ? { AND: [base, periodWhere(period)] } : base
-			);
+			const rows = await amountsByStatus(this.prisma, moneyScope, period);
 			return {
 				schemaVersion: 1 as const,
 				currency: 'RUB' as const,
@@ -779,11 +763,9 @@ export class SalesService {
 					withoutNextAction,
 					employees
 				] = await Promise.all([
-					aggregate(transaction, { AND: [base, periodWhere(period)] }),
+					amountsByStatus(transaction, moneyScope, period),
 					previousPeriod
-						? aggregate(transaction, {
-								AND: [base, periodWhere(previousPeriod)]
-							})
+						? amountsByStatus(transaction, moneyScope, previousPeriod)
 						: Promise.resolve(null),
 					transaction.deal.count({
 						where: { AND: [base, attentionWhere('open', asOf)] }
@@ -820,12 +802,7 @@ export class SalesService {
 				};
 				const [employeeRows, ...workload] = subjects.length
 					? await Promise.all([
-							transaction.deal.groupBy({
-								by: ['assignedToSubject', 'status'],
-								where: { AND: [employeeBase, periodWhere(period)] },
-								_count: { id: true },
-								_sum: { amountMinor: true }
-							}),
+							amountsByStatus(transaction, moneyScope, period, subjects),
 							...(['open', 'overdue', 'withoutNextAction'] as const).map(
 								kind =>
 									transaction.deal.groupBy({
@@ -904,44 +881,24 @@ export class SalesService {
 		const to = hasTo ? canonicalInstant(query.lostTo!) : null;
 		if (from && to && (to <= from || to.getTime() - from.getTime() > 366 * 86400000))
 			throw new BadRequestException('Период должен быть до 366 дней');
-		const base: Prisma.DealWhereInput = {
-			AND: [
-				salesScope(access),
-				{ archivedAt: null, status: 'LOST', pipelineId: query.pipelineId }
-			]
-		};
+		const scope = activeMoneyReportScope(access, query.pipelineId);
 		return this.prisma.$transaction(
 			async tx => {
-				const [groups, unknown, settings] = await Promise.all([
-					tx.deal.groupBy({
-						by: ['lossReasonId'],
-						where: {
-							AND: [
-								base,
-								{
-									lostAt: from && to ? { gte: from, lt: to } : { not: null }
-								}
-							]
-						},
-						_count: { id: true },
-						_sum: { amountMinor: true }
-					}),
-					tx.deal.aggregate({
-						where: { AND: [base, { lostAt: null }] },
-						_count: { id: true },
-						_sum: { amountMinor: true }
-					}),
+				const [rows, settings] = await Promise.all([
+					amountsByLossReason(tx, scope, from, to),
 					readLossReasons(tx, access.workspaceId)
 				]);
+				const unknown = rows.find(row => row.unknownDate);
+				const groups = rows.filter(row => !row.unknownDate);
 				const titles = new Map(settings.reasons.map(reason => [reason.id, reason.title]));
 				const reasons = groups
 					.map(row => ({
-						reasonId: row.lossReasonId,
-						title: row.lossReasonId
-							? titles.get(row.lossReasonId) ?? 'Неизвестная причина'
+						reasonId: row.reasonId,
+						title: row.reasonId
+							? titles.get(row.reasonId) ?? 'Неизвестная причина'
 							: 'Не указана',
-						count: row._count.id,
-						amountMinor: row._sum.amountMinor ?? 0
+						count: Number(row.count),
+						amountMinor: aggregateMinor(BigInt(row.amountMinor))
 					}))
 					.sort((a, b) =>
 						a.reasonId === null ? 1 : b.reasonId === null ? -1 :
@@ -959,12 +916,12 @@ export class SalesService {
 					},
 					totals: {
 						count: reasons.reduce((sum, reason) => sum + reason.count, 0),
-						amountMinor: reasons.reduce((sum, reason) => sum + reason.amountMinor, 0)
+						amountMinor: aggregateMinor(groups.reduce((sum, row) => sum + BigInt(row.amountMinor), 0n))
 					},
 					reasons,
 					unknownDate: {
-						count: unknown._count.id,
-						amountMinor: unknown._sum.amountMinor ?? 0
+						count: Number(unknown?.count ?? 0),
+						amountMinor: aggregateMinor(BigInt(unknown?.amountMinor ?? 0))
 					}
 				};
 			},

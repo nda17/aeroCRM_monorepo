@@ -1,22 +1,19 @@
-export const COMMERCE_MAX_MINOR = 2147483647
+import {
+	parseRublesToMinor,
+	rublesInput,
+	salesAmountError
+} from '@/shared/lib/sales-money'
 
 export const moneyInput = (minor: number | null) =>
-	minor === null ? '' : (minor / 100).toFixed(2)
+	minor === null ? '' : rublesInput(minor)
 
 export const parseMoneyInput = (
 	input: string,
 	optional = false
 ): number | null => {
-	const value = input.trim().replace(',', '.')
-	if (!value && optional) return null
-	if (!/^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(value))
-		throw new Error(
-			'Укажите неотрицательную сумму с точностью до копейки.'
-		)
-	const [whole, fraction = ''] = value.split('.')
-	const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-	if (!Number.isSafeInteger(minor) || minor > COMMERCE_MAX_MINOR)
-		throw new Error('Сумма не должна превышать 21 474 836,47 ₽.')
+	if (!input.trim() && optional) return null
+	const minor = parseRublesToMinor(input)
+	if (minor === null) throw new Error(salesAmountError)
 	return minor
 }
 

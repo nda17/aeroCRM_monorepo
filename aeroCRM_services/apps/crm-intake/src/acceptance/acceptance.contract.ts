@@ -50,7 +50,7 @@ export class AcceptanceNextTaskDto {
 export class AcceptanceDealDto {
 	@IsString() @MaxLength(200) @Matches(/\S/) title!: string;
 	@Equals('RUB') currency!: 'RUB';
-	@IsInt() @Min(0) @Max(2147483647) amountMinor!: number;
+	@IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) amountMinor!: number;
 	@IsUUID('4') pipelineId!: string;
 	@IsUUID('4') stageId!: string;
 	@IsDefined()

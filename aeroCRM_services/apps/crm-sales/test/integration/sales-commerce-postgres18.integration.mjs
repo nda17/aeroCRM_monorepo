@@ -625,13 +625,13 @@ try {
         where: { id: productItem.item.id },
       })
     ).basePriceMinor,
-    101,
+    101n,
   );
   const catalogCountBeforePriceImport = await prisma.commerceCatalogItem.count({
     where: { workspaceId },
   });
   const repeatPriceCsv =
-    "code,kind,name,unit,basePriceMinor\r\nPRODUCT-001,PRODUCT,Кабель повторный импорт,шт.,250";
+    "code,kind,name,unit,basePriceMinor\r\nPRODUCT-001,PRODUCT,Кабель повторный импорт,шт.,157095818.01";
   const repeatPriceFile = {
     filename: "catalog-price.csv",
     contentBase64: Buffer.from(repeatPriceCsv).toString("base64"),
@@ -649,7 +649,7 @@ try {
     mapping: repeatPriceMapping,
   });
   assert.equal(pricePreview.rows[0].action, "UPDATE");
-  assert.equal(pricePreview.rows[0].basePriceMinor, 25000);
+  assert.equal(pricePreview.rows[0].basePriceMinor, 15_709_581_801);
   const priceApplyCommandId = randomUUID();
   const priceApplyCommand = {
     schemaVersion: 1,
@@ -694,7 +694,7 @@ try {
         where: { id: productItem.item.id },
       })
     ).basePriceMinor,
-    25000,
+    15_709_581_801n,
   );
 
   const payment1 = await finance.addPayment(access, dealId, {
@@ -812,7 +812,7 @@ try {
       workspaceId,
       title: "Командная сделка",
       currency: "RUB",
-      amountMinor: 0,
+      amountMinor: 15_709_581_800,
       pipelineId: installed.installation.pipelineId,
       stageId: openStage.id,
       contactId: randomUUID(),
@@ -824,6 +824,7 @@ try {
     },
     "Bearer integration",
   );
+  assert.equal(teamDeal.deal.amountMinor, 15_709_581_800);
   assert.equal(
     (
       await commerce.lines(
@@ -840,6 +841,34 @@ try {
     ),
     isNotFound,
   );
+  const largeDealId = teamDeal.deal.id;
+  const largePrice = 15_709_581_800;
+  const largeItem = await commerce.createCatalog(access, {
+    schemaVersion: 1, workspaceId, commandId: randomUUID(), kind: "PRODUCT",
+    code: "LARGE-PRICE", name: "Оборудование", unit: "шт.", basePriceMinor: largePrice,
+  });
+  assert.equal(largeItem.item.basePriceMinor, largePrice);
+  const largeLines = await commerce.replaceLines(access, largeDealId, {
+    schemaVersion: 1, workspaceId, commandId: randomUUID(), expectedVersion: teamDeal.deal.version,
+    lines: [{ catalogItemId: largeItem.item.id, kind: "PRODUCT", name: "Оборудование",
+      unit: "шт.", quantity: "2.000", unitPriceMinor: largePrice, discountMinor: largePrice }],
+  });
+  assert.equal(largeLines.amountMinor, largePrice);
+  const quoteCommand = { schemaVersion: 1, workspaceId, commandId: randomUUID(), sellerName: "Продавец" };
+  const largeQuote = await finance.createQuote(access, largeDealId, quoteCommand);
+  assert.equal(largeQuote.quote.snapshot.lines[0].totalMinor, largePrice);
+  assert.equal(largeQuote.quote.snapshot.amountMinor, largePrice);
+  assert.match(await finance.quoteHtml(access, largeDealId, largeQuote.quote.id), /157095818\.00/);
+  assert.deepEqual(await finance.createQuote(access, largeDealId, quoteCommand), largeQuote);
+  const largePayment = await finance.addPayment(access, largeDealId, {
+    schemaVersion: 1, workspaceId, commandId: randomUUID(), kind: "RECEIPT",
+    amountMinor: largePrice, occurredAt: "2026-01-03T00:00:00.000Z",
+  });
+  assert.equal(largePayment.netPaidMinor, largePrice);
+  assert.equal(largePayment.balanceMinor, 0);
+  assert.equal(JSON.parse((await finance.exportDetail(access, "json")).body)
+    .deals.find(row => row.id === largeDealId).amountMinor, largePrice);
+
   const history = await finance.history(access, { dealId });
   assert.ok(history.items.length > 0);
   const detail = await finance.exportDetail(access, "json");
@@ -872,6 +901,22 @@ try {
     openStage,
     existingDealId: dealId,
   });
+
+  // 1025 maximum-safe deal amounts exceed signed int64 as well as JSON number precision.
+  const reportingActor = { ...access, dataScope: "OWN", subject: `money-report-${randomUUID()}` };
+  const lostStage = stages.find(stage => stage.state === "LOST");
+  await prisma.deal.createMany({
+    data: Array.from({ length: 1025 }, () => ({
+      workspaceId, title: "Сводный отчёт", currency: "RUB", amountMinor: Number.MAX_SAFE_INTEGER,
+      pipelineId: installedPipeline.id, stageId: lostStage.id, status: "LOST", lostAt: new Date(),
+      contactId: randomUUID(), contactName: "Тест", assignedToSubject: reportingActor.subject,
+    })),
+  });
+  const expectedTotal = (1025n * BigInt(Number.MAX_SAFE_INTEGER)).toString();
+  const report = await sales.analytics(reportingActor);
+  assert.deepEqual(report.items.find(item => item.status === "LOST"),
+    { status: "LOST", count: 1025, amountMinor: expectedTotal });
+  assert.equal((await sales.lossReport(reportingActor, { workspaceId })).totals.amountMinor, expectedTotal);
 
   await reminderForeignKeyScenarios();
   console.log(
@@ -1032,13 +1077,16 @@ async function salesFileImportScenarios({
     access,
     request(
       replaySource,
-      `externalId,title,contactId,stageId,amount\nreplay-1,Replay deal,${replayContactId},${openStage.id},0\n`,
+      `externalId,title,contactId,stageId,amount\nreplay-1,Replay deal,${replayContactId},${openStage.id},157095818.01\n`,
     ),
     authorization,
   );
   const commandId = randomUUID();
   const result = await apply(replayPreview.previewId, commandId);
   assert.equal(result.created, 1);
+  assert.equal((await prisma.deal.findFirstOrThrow({
+    where: { workspaceId: access.workspaceId, title: "Replay deal" },
+  })).amountMinor, 15_709_581_801n);
   const realNow = Date.now;
   Date.now = () => realNow() + 2 * 24 * 60 * 60_000;
   try {
@@ -1063,7 +1111,7 @@ async function salesFileImportScenarios({
     access,
     request(
       replaySource,
-      `externalId,title,contactId,stageId,amount\nreplay-1,Replay deal,${replayContactId},${openStage.id},0\n`,
+      `externalId,title,contactId,stageId,amount\nreplay-1,Replay deal,${replayContactId},${openStage.id},157095818.01\n`,
     ),
     authorization,
   );

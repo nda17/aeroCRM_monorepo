@@ -485,7 +485,6 @@ export const DealLinesEditor = ({
 			<p className={styles.muted}>
 				Количество × цена округляется до копейки по каждой строке, затем
 				вычитается скидка. Скидка не может превышать стоимость строки.
-				Максимальная сумма сделки — 21 474 836,47 ₽.
 			</p>
 			{context.canWrite && (
 				<div className={styles.actions}>

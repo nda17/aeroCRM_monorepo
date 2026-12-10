@@ -271,6 +271,7 @@ export class SalesExportService {
 									{
 										...row,
 										pipelineName: row.pipeline.name,
+										amountMinor: Number(row.amountMinor),
 										templateKey: row.pipeline.templateKey,
 										templateVersion: row.pipeline.templateVersion,
 										stageKey: row.stage.key,

@@ -44,7 +44,6 @@ import {
 	type StageNextActionTemplate
 } from '../model/commerce.contract'
 
-const MAX_MINOR = 2_147_483_647
 const isUuid = (value: unknown): value is string =>
 	typeof value === 'string' &&
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -53,7 +52,7 @@ const isUuid = (value: unknown): value is string =>
 const isPositiveVersion = (value: unknown) =>
 	Number.isSafeInteger(value) &&
 	Number(value) > 0 &&
-	Number(value) <= MAX_MINOR
+	Number(value) <= 2_147_483_647
 const isCanonicalDate = (value: unknown): value is string =>
 	typeof value === 'string' &&
 	Number.isFinite(Date.parse(value)) &&
@@ -73,8 +72,6 @@ const validPrice = (value: unknown) =>
 	value === undefined || value === null || isCommerceMoney(value)
 const validKind = (value: unknown): value is CommerceKind =>
 	value === 'PRODUCT' || value === 'SERVICE'
-const validMoney = (value: unknown) =>
-	isCommerceMoney(value) && Number(value) <= MAX_MINOR
 const validate: (condition: unknown) => asserts condition = condition => {
 	if (!condition)
 		throw new AuthenticatedApiError(
@@ -957,8 +954,8 @@ export const replaceDealLines = async (
 					isText(line.name, 200) &&
 					isText(line.unit, 32) &&
 					isCommerceQuantity(line.quantity) &&
-					validMoney(line.unitPriceMinor) &&
-					validMoney(line.discountMinor)
+					isCommerceMoney(line.unitPriceMinor) &&
+					isCommerceMoney(line.discountMinor)
 			)
 	)
 	const lines = input.lines.map(line => ({
@@ -1196,7 +1193,6 @@ const validPaymentInput = (
 	(input.kind === 'RECEIPT' || input.kind === 'REFUND') &&
 	Number.isSafeInteger(input.amountMinor) &&
 	input.amountMinor > 0 &&
-	input.amountMinor <= MAX_MINOR &&
 	typeof input.occurredAt === 'string' &&
 	Number.isFinite(Date.parse(input.occurredAt)) &&
 	new Date(input.occurredAt).toISOString() === input.occurredAt &&

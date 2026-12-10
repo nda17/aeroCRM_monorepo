@@ -1,3 +1,4 @@
+import { isSalesAggregate } from '@/shared/lib/sales-money'
 import {
 	hasExactKeys,
 	isIsoDate,
@@ -10,7 +11,7 @@ import type { DealStatus } from './sales.contract'
 export interface SalesAnalyticsItem {
 	status: DealStatus
 	count: number
-	amountMinor: number
+	amountMinor: number | string
 }
 
 export interface SalesAnalytics {
@@ -33,7 +34,6 @@ export const parseSalesAnalytics = (
 		return null
 	const statuses = new Set<DealStatus>()
 	let totalCount = 0
-	let totalAmount = 0
 	for (const item of value.items) {
 		if (
 			!isRecord(item) ||
@@ -42,19 +42,14 @@ export const parseSalesAnalytics = (
 			statuses.has(item.status as DealStatus) ||
 			!Number.isSafeInteger(item.count) ||
 			Number(item.count) < 0 ||
-			!Number.isSafeInteger(item.amountMinor) ||
-			Number(item.amountMinor) < 0 ||
+			!isSalesAggregate(item.amountMinor) ||
 			(item.count === 0 && item.amountMinor !== 0)
 		)
 			return null
 		statuses.add(item.status as DealStatus)
 		totalCount += Number(item.count)
-		totalAmount += Number(item.amountMinor)
 	}
-	if (
-		!Number.isSafeInteger(totalCount) ||
-		!Number.isSafeInteger(totalAmount)
-	)
+	if (!Number.isSafeInteger(totalCount))
 		return null
 	return value as unknown as SalesAnalytics
 }

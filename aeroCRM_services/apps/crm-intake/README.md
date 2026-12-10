@@ -488,7 +488,7 @@ workspaceId и возвращает `{schemaVersion:1,acceptance:null|summary}`.
 `POST /inbox/:id/accept` требует intake:write, ACTIVE/GRACE, общие поля команды,
 `expectedVersion` записи Inbox, `contact:{mode:CREATE_FROM_ENTRY}` или
 `{mode:EXISTING,contactId}`, `deal:{title,currency:RUB,amountMinor,pipelineId,
-stageId,nextTask:{title,dueAt}}`. Сумма в копейках, 0..2147483647; dueAt —
+stageId,nextTask:{title,dueAt}}`. Сумма в копейках, 0..9007199254740991; dueAt —
 canonical ISO UTC, допускается прошедшая дата без её скрытой подмены. Actor и
 team берутся из авторизации и сохранённого Inbox, не из формы. Результат —
 HTTP 202 `{schemaVersion:1,acceptance:summary}`, не готовая сделка.

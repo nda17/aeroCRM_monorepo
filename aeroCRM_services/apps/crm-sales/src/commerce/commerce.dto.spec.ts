@@ -259,6 +259,9 @@ describe('commerce money arithmetic', () => {
 		expect(() => lineTotal('999999999.999', 2147483647, 0)).toThrow(
 			BadRequestException
 		);
-		expect(() => minor(2147483648, 'Цена')).toThrow(BadRequestException);
+		expect(minor(15_709_581_800, 'Цена')).toBe(15_709_581_800);
+		expect(lineTotal('1', Number.MAX_SAFE_INTEGER, 1)).toBe(Number.MAX_SAFE_INTEGER - 1);
+		expect(lineTotal('2', Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
+		expect(() => minor(Number.MAX_SAFE_INTEGER + 1, 'Цена')).toThrow(BadRequestException);
 	});
 });

@@ -141,7 +141,7 @@ export class CatalogCreateDto extends CommerceCommandDto {
 	@ValidateIf((_object, value) => value !== undefined && value !== null)
 	@IsInt()
 	@Min(0)
-	@Max(2147483647)
+	@Max(Number.MAX_SAFE_INTEGER)
 	basePriceMinor?: number | null;
 }
 
@@ -154,7 +154,7 @@ export class CatalogUpdateDto extends CommerceVersionedCommandDto {
 	@ValidateIf((_object, value) => value !== undefined && value !== null)
 	@IsInt()
 	@Min(0)
-	@Max(2147483647)
+	@Max(Number.MAX_SAFE_INTEGER)
 	basePriceMinor?: number | null;
 }
 
@@ -169,11 +169,11 @@ export class DealLineDto {
 	@IsString() @Matches(/\S/) @MaxLength(200) name!: string;
 	@IsString() @Matches(/\S/) @MaxLength(32) unit!: string;
 	@IsString() @Matches(/^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/) quantity!: string;
-	@IsInt() @Min(0) @Max(2147483647) unitPriceMinor!: number;
+	@IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) unitPriceMinor!: number;
 	@ValidateIf((_object, value) => value !== undefined)
 	@IsInt()
 	@Min(0)
-	@Max(2147483647)
+	@Max(Number.MAX_SAFE_INTEGER)
 	discountMinor?: number;
 }
 
@@ -187,7 +187,7 @@ export class ReplaceDealLinesDto extends CommerceVersionedCommandDto {
 	@ValidateIf((_object, value) => value !== undefined)
 	@IsInt()
 	@Min(0)
-	@Max(2147483647)
+	@Max(Number.MAX_SAFE_INTEGER)
 	manualAmountMinor?: number;
 }
 
@@ -201,7 +201,7 @@ export class SaveLineToCatalogDto extends CommerceVersionedCommandDto {
 
 export class PaymentFieldsDto {
 	@IsIn(['RECEIPT', 'REFUND']) kind!: 'RECEIPT' | 'REFUND';
-	@IsInt() @Min(1) @Max(2147483647) amountMinor!: number;
+	@IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) amountMinor!: number;
 	@IsString()
 	@Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
 	occurredAt!: string;
@@ -213,7 +213,7 @@ export class PaymentFieldsDto {
 
 export class AddPaymentDto extends CommerceCommandDto {
 	@IsIn(['RECEIPT', 'REFUND']) kind!: 'RECEIPT' | 'REFUND';
-	@IsInt() @Min(1) @Max(2147483647) amountMinor!: number;
+	@IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) amountMinor!: number;
 	@IsString()
 	@Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
 	occurredAt!: string;

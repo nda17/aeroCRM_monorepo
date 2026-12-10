@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/crm-sales-client';
+import { MAX_MINOR } from '../sales/sales-money';
 
-export const MAX_MINOR = 2_147_483_647;
 export const UUID_V4 =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -39,12 +39,11 @@ export function minor(
 	if (nullable && (value === null || value === undefined || value === ''))
 		return null;
 	if (
-		!Number.isInteger(value) ||
-		(value as number) < 0 ||
-		(value as number) > MAX_MINOR
+		!Number.isSafeInteger(value) ||
+		(value as number) < 0
 	)
 		throw new BadRequestException(
-			`${label}: сумма должна быть от 0 до 21 474 836,47 ₽`
+			`${label}: укажите сумму от 0 до 90 071 992 547 409,91 ₽`
 		);
 	return value as number;
 }
@@ -73,11 +72,12 @@ export function lineTotal(
 ): number {
 	const gross =
 		(quantityMilli(quantity) * BigInt(unitPriceMinor) + 500n) / 1000n;
-	if (gross > BigInt(MAX_MINOR))
-		throw new BadRequestException('Сумма строки превышает 21 474 836,47 ₽');
 	if (BigInt(discountMinor) > gross)
 		throw new BadRequestException('Скидка превышает сумму строки');
-	return Number(gross - BigInt(discountMinor));
+	const total = gross - BigInt(discountMinor);
+	if (total > BigInt(MAX_MINOR))
+		throw new BadRequestException('Сумма строки превышает 90 071 992 547 409,91 ₽');
+	return Number(total);
 }
 function canonical(value: unknown): string {
 	if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;

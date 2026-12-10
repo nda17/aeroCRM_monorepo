@@ -158,7 +158,7 @@ try {
 		where: { id: installed.installation.pipelineId },
 		include: { stages: true }
 	});
-	const create = command(pipeline);
+	const create = command(pipeline, { amountMinor: 15_709_581_800 });
 	console.log('Sales Intake PG18: parallel replay');
 	assert.equal((await service.read(create)).state, 'ABSENT');
 	const settled = await Promise.allSettled(
@@ -176,6 +176,7 @@ try {
 		where: { id: proof.result.dealId }
 	});
 	assert.equal(deal.nextTaskId, proof.result.firstTaskId);
+	assert.equal(deal.amountMinor, 15_709_581_800n);
 	assert.equal(deal.assignedToSubject, create.actorSubject);
 	const verifyBefore = verifyCount;
 	const authorizeBefore = authorizationCount;
