@@ -11,6 +11,7 @@ import {
 	type SalesAccess
 } from '../sales/sales-access';
 import type {
+	TaskNotificationsReadAllDto,
 	TaskNotificationReadDto,
 	TaskNotificationsQuery
 } from './task-notifications.dto';
@@ -145,6 +146,33 @@ export class TaskNotificationsService {
 				href: `/planner?task=${row.taskId}`
 			}))
 		};
+	}
+	async readAll(
+		initial: SalesAccess,
+		dto: TaskNotificationsReadAllDto,
+		token: string
+	) {
+		const access = await this.authority(
+			initial,
+			dto.workspaceId,
+			dto.actorMembershipId,
+			token
+		);
+		const now = new Date();
+		const through = new Date(
+			Math.min(now.getTime(), Date.parse(dto.throughAt))
+		);
+		const where = taskNotificationVisibility(
+			access,
+			dto.actorMembershipId,
+			through
+		);
+		const updated = await this.prisma.$executeRaw`
+			UPDATE crm_sales.task_notifications AS n SET read_at=${now}
+			FROM crm_sales.tasks t LEFT JOIN crm_sales.deals d ON d.id=t.deal_id AND d.workspace_id=t.workspace_id
+			WHERE ${where} AND n.created_at<=${through} AND n.read_at IS NULL
+		`;
+		return { schemaVersion: 1, workspaceId: dto.workspaceId, updated };
 	}
 	async setRead(
 		initial: SalesAccess,

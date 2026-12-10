@@ -22,6 +22,7 @@ import {
 	DirectChatDto,
 	SendMessageDto,
 	ReadChatDto,
+	ChatNotificationsReadAllDto,
 	NotificationQueryDto
 } from './workspace-chat.dto';
 import { WorkspaceChatService } from './workspace-chat.service';
@@ -116,6 +117,14 @@ export class WorkspaceChatController {
 	) {
 		key(commandKey, dto.commandId);
 		return this.chat.read(token, id, dto);
+	}
+	@Put('notifications/read-all')
+	@Header('Cache-Control', 'no-store')
+	readAllNotifications(
+		@Headers('authorization') token: string | undefined,
+		@Body() dto: ChatNotificationsReadAllDto
+	) {
+		return this.chat.readAllNotifications(token, dto);
 	}
 	@Get('notifications')
 	@Header('Cache-Control', 'no-store')

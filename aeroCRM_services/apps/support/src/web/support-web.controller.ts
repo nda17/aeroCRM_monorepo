@@ -41,6 +41,7 @@ import {
 	SupportListDto,
 	SupportMessageDto,
 	SupportNotificationSettingsDto,
+	SupportNotificationsReadAllDto,
 	SupportNotificationsQuery,
 	SupportReadDto,
 	SupportStatusDto,
@@ -142,12 +143,33 @@ export class SupportWebController {
 	) {
 		return this.conversations.read(id, dto.throughSequence, actor);
 	}
+	@Put('notifications/read-all')
+	@Header('Cache-Control', 'no-store')
+	async readAllNotifications(
+		@Body() dto: SupportNotificationsReadAllDto,
+		@CurrentSupportActor() actor: SupportActor,
+		@Req() request: Request
+	) {
+		await this.conversations.notificationWorkspace(
+			actor,
+			request.headers.authorization!,
+			dto.workspaceId
+		);
+		return this.conversations.readAllNotifications(dto, actor);
+	}
 	@Get('notifications')
 	@Header('Cache-Control', 'no-store')
-	notifications(
+	async notifications(
 		@Query() dto: SupportNotificationsQuery,
-		@CurrentSupportActor() actor: SupportActor
+		@CurrentSupportActor() actor: SupportActor,
+		@Req() request: Request
 	) {
+		if (dto.workspaceId)
+			await this.conversations.notificationWorkspace(
+				actor,
+				request.headers.authorization!,
+				dto.workspaceId
+			);
 		return this.conversations.listNotifications(dto, actor);
 	}
 	@Get('unread-count')

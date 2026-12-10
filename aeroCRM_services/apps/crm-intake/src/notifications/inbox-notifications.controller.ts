@@ -14,6 +14,7 @@ import { IntakeAuthorizationClient } from '../access/intake-authorization.client
 import { InboxNotificationsService } from './inbox-notifications.service';
 import {
 	InboxNotificationsQuery,
+	InboxNotificationsReadAllDto,
 	InboxNotificationReadDto,
 	InboxNotificationEntryReadDto
 } from './inbox-notifications.dto';
@@ -42,6 +43,18 @@ export class InboxNotificationsController {
 		)
 			throw new ForbiddenException();
 		return result;
+	}
+	@Put('read-all')
+	@Header('Cache-Control', 'no-store')
+	async readAll(
+		@Headers('authorization') bearer: string | undefined,
+		@Body() dto: InboxNotificationsReadAllDto
+	) {
+		const access = await this.authorization.authorize(
+			bearer,
+			dto.workspaceId
+		);
+		return this.notifications.readAll(access, dto);
 	}
 	@Put(':id/read')
 	@Header('Cache-Control', 'no-store')

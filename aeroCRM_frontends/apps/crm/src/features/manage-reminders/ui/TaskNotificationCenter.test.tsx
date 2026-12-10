@@ -12,6 +12,7 @@ import toast from 'react-hot-toast'
 import { useSessionStore, resetSessionStore } from '@/entities/session'
 import {
 	listCrmNotifications,
+	readAllCrmNotifications,
 	readCrmNotification,
 	type NotificationPage
 } from '../api/crm-notifications.api'
@@ -76,7 +77,8 @@ vi.mock('../api/crm-notifications.api', () => ({
 		unreadCount: 0,
 		items: []
 	}),
-	readCrmNotification: vi.fn()
+	readCrmNotification: vi.fn(),
+	readAllCrmNotifications: vi.fn()
 }))
 vi.mock('react-hot-toast', () => ({
 	default: Object.assign(vi.fn(), {
@@ -250,6 +252,45 @@ describe('new event notice', () => {
 			sessionRevision: 1
 		})
 		mailContext = { ...mailContext, session: context.session }
+	})
+	it('marks all five sources at one cutoff and reports a partial failure', async () => {
+		const bulk = vi.mocked(readAllCrmNotifications)
+		bulk.mockImplementation(async source => {
+			if (source === 'mail') throw new Error('unavailable')
+		})
+		const refresh = vi.spyOn(client, 'invalidateQueries')
+		render(center())
+		fireEvent.click(
+			await screen.findByRole('button', {
+				name: 'Уведомления, непрочитанных: 1'
+			})
+		)
+		fireEvent.click(
+			screen.getByRole('button', { name: 'Отметить все прочитанными' })
+		)
+		expect((await screen.findByRole('alert')).textContent).toContain(
+			'Почта'
+		)
+		expect(bulk.mock.calls.map(([source]) => source).sort()).toEqual([
+			'chat',
+			'intake',
+			'mail',
+			'support',
+			'tasks'
+		])
+		expect(
+			new Set(bulk.mock.calls.map(([, , , throughAt]) => throughAt)).size
+		).toBe(1)
+		for (const [, token, workspace, , membership] of bulk.mock.calls)
+			expect([token, workspace, membership]).toEqual([
+				'token',
+				workspaceId,
+				null
+			])
+		expect(refresh).toHaveBeenCalledWith({
+			queryKey: ['crm-task-notifications', context.key]
+		})
+		expect(toast.success).not.toHaveBeenCalled()
 	})
 	it.each(['intake', 'support', 'mail', 'tasks'] as const)(
 		'announces a new %s event once for four seconds, without replaying initial history',

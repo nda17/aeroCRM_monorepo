@@ -27,6 +27,7 @@ import { AppIcon, Button, Drawer, useTooltip } from '@/shared/ui'
 import { invalidContractError } from '@/shared/api/authenticated-http-client'
 import {
 	listCrmNotifications,
+	readAllCrmNotifications,
 	readCrmNotification,
 	type CrmNotification,
 	type NotificationSource
@@ -61,6 +62,7 @@ const unknownNavigationCounts: NavigationUnreadCounts = {
 }
 
 type Source = NotificationSource | 'chat'
+type BulkSource = Source | 'tasks'
 export type NotificationTab = 'all' | 'tasks' | Source
 const sourceLabels = {
 	intake: 'Заявки',
@@ -164,6 +166,8 @@ export function CombinedNotificationCenter({
 	const [page, setPage] = useState(1)
 	const [unread, setUnread] = useState(false)
 	const [busy, setBusy] = useState(false)
+	const bulkInFlight = useRef(false)
+	const [bulkFailures, setBulkFailures] = useState<BulkSource[]>([])
 	const [observed, setObserved] = useState<HeadObservation | null>(null)
 	const client = useQueryClient()
 	const live = useRef(true)
@@ -598,6 +602,99 @@ export function CombinedNotificationCenter({
 			}
 		}
 	}
+	const markAll = async () => {
+		if (
+			!session ||
+			!current() ||
+			!verified ||
+			busy ||
+			bulkInFlight.current ||
+			chatRead.locked
+		)
+			return
+		bulkInFlight.current = true
+		setBusy(true)
+		setBulkFailures([])
+		const throughAt = new Date().toISOString()
+		const sources = [
+			{
+				source: 'tasks',
+				denied: taskCount === 0 && !context.canRead,
+				ready: context.actorConfirmed && context.current(),
+				keys: [['crm-task-notifications', context.key]]
+			},
+			{
+				source: 'intake',
+				denied: deniedIntake,
+				ready: canIntake,
+				keys: [['crm-intake-notifications', context.key]]
+			},
+			{
+				source: 'mail',
+				denied: deniedMail,
+				ready: canMail && mailContext.current(),
+				keys: [['crm-mail-notifications', context.key, ...mailContext.key]]
+			},
+			{
+				source: 'chat',
+				denied: false,
+				ready:
+					collaboration.binding.workspaceId === workspaceId &&
+					collaboration.binding.subject === subject &&
+					collaboration.current(),
+				keys: [
+					['crm-chat-notifications', context.key],
+					['workspace-chat-conversations', workspaceId],
+					['workspace-chat-messages', workspaceId]
+				]
+			},
+			{
+				source: 'support',
+				denied: false,
+				ready: true,
+				keys: [
+					['crm-support-notifications', context.key],
+					['support-chat', `${subject}:${sessionRevision}`]
+				]
+			}
+		] as const
+		try {
+			const results = await Promise.all(
+				sources.map(async ({ source, denied, ready, keys }) => {
+					if (denied) return null
+					if (!ready) return source
+					try {
+						await readAllCrmNotifications(
+							source,
+							session.accessToken,
+							workspaceId,
+							throughAt,
+							context.actor?.membershipId ?? null
+						)
+						return null
+					} catch {
+						return source
+					} finally {
+						if (current())
+							await Promise.all(
+								keys.map(queryKey =>
+									client.invalidateQueries({ queryKey })
+								)
+							)
+					}
+				})
+			)
+			if (!current()) return
+			const failures = results.filter(source => source !== null)
+			setPage(1)
+			setBulkFailures(failures)
+			if (!failures.length)
+				toast.success('Уведомления отмечены прочитанными')
+		} finally {
+			bulkInFlight.current = false
+			if (current()) setBusy(false)
+		}
+	}
 	const recent = [
 		...(
 			[
@@ -741,6 +838,27 @@ export function CombinedNotificationCenter({
 							? `Известно непрочитанных: ${count}. Часть счётчиков пока недоступна.`
 							: `Всего непрочитанных во всех разделах: ${count}`}
 					</p>
+					<div className={styles.controls}>
+						<Button
+							variant="secondary"
+							disabled={
+								!verified ||
+								busy ||
+								chatRead.locked ||
+								(!count && !partial)
+							}
+							onClick={() => void markAll()}
+						>
+							Отметить все прочитанными
+						</Button>
+					</div>
+					{bulkFailures.length > 0 && (
+						<p role="alert">
+							Не удалось подтвердить отметку в разделах{' '}
+							{bulkFailures.map(source => sourceLabels[source]).join(', ')}
+							. Обновите уведомления или повторите действие.
+						</p>
+					)}
 					<CommandNotice command={chatRead} />
 					{tab === 'all' ? (
 						<>

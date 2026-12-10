@@ -7,6 +7,7 @@ import {
   Equals,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsIn,
   IsInt,
@@ -170,6 +171,14 @@ export class MailNotificationsQuery {
   @Type(() => Number) @IsInt() @Min(1) @Max(100000) page = 1;
   @Type(() => Number) @Equals(10) pageSize = 10;
   @IsIn(["true", "false"]) unreadOnly = "false";
+}
+
+export class MailNotificationsReadAllDto {
+  @Equals(1) schemaVersion!: 1;
+  @IsUUID("4") workspaceId!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  @IsDateString({ strict: true, strictSeparator: true })
+  throughAt!: string;
 }
 
 export class MailNotificationReadDto {

@@ -26,6 +26,7 @@ import type {
 	DirectChatDto,
 	SendMessageDto,
 	ReadChatDto,
+	ChatNotificationsReadAllDto,
 	NotificationQueryDto
 } from './workspace-chat.dto';
 
@@ -623,13 +624,10 @@ export class WorkspaceChatService {
 			}
 		);
 	}
-	async notifications(token: string | undefined, query: NotificationQueryDto) {
-		const actor = await this.actor(token, query.workspaceId);
-		const conversations = await this.visible(actor);
-		const info = new Map(conversations.map(row => [row.id, row]));
+	private notificationSource(actor: Actor) {
 		// A workspace message appears once through the v3 feed, while direct
 		// messages keep their existing sequence and membership boundary.
-		const source = Prisma.sql`WITH received AS (
+		return Prisma.sql`WITH received AS (
 			SELECT COALESCE(tm.id,im.id) AS id, c.id AS conversation_id,
 				e.sequence, COALESCE(tm.text,im.text) AS text,
 				COALESCE(tm.author_name,im.sender_name) AS sender_name,
@@ -654,11 +652,93 @@ export class WorkspaceChatService {
 				AND p.subject=${actor.subject} AND p.membership_id=${actor.membershipId}::uuid
 			WHERE m.workspace_id=${actor.workspaceId}::uuid AND m.sender_subject<>${actor.subject}
 		)`;
+	}
+	async readAllNotifications(
+		token: string | undefined,
+		dto: ChatNotificationsReadAllDto
+	) {
+		const initial = await this.actor(token, dto.workspaceId);
+		const now = new Date();
+		const through = new Date(
+			Math.min(now.getTime(), Date.parse(dto.throughAt))
+		);
+		const updated = await this.prisma.$transaction(
+			async (tx) => {
+				const actor = await this.actor(token, dto.workspaceId, tx);
+				if (
+					actor.subject !== initial.subject ||
+					actor.membershipId !== initial.membershipId
+				)
+					throw new ForbiddenException();
+				const cursors = await tx.$queryRaw<
+					{ id: string; kind: string; sequence: number }[]
+				>`
+				${this.notificationSource(actor)}, bounds AS (
+					SELECT conversation_id,kind,
+						min(sequence) FILTER (WHERE created_at>${through}) AS first_new
+					FROM received WHERE unread GROUP BY conversation_id,kind
+				)
+				SELECT r.conversation_id AS id,r.kind,max(r.sequence) AS sequence
+				FROM received r JOIN bounds b USING (conversation_id,kind)
+				WHERE r.unread AND r.created_at<=${through}
+					AND (b.first_new IS NULL OR r.sequence<b.first_new)
+				GROUP BY r.conversation_id,r.kind ORDER BY r.conversation_id
+			`;
+				for (const cursor of cursors) {
+					if (cursor.kind === 'DIRECT') {
+						await tx.crmChatParticipant.updateMany({
+							where: {
+								workspaceId: actor.workspaceId,
+								conversationId: cursor.id,
+								subject: actor.subject,
+								membershipId: actor.membershipId,
+								readThroughSequence: { lt: cursor.sequence }
+							},
+							data: { readThroughSequence: cursor.sequence, readAt: now }
+						});
+						continue;
+					}
+					await tx.$executeRaw`
+					INSERT INTO crm_access.workspace_messenger_read_cursors
+						(workspace_id,subject,membership_id,through_sequence,updated_at)
+					VALUES (${actor.workspaceId}::uuid,${actor.subject},${actor.membershipId}::uuid,${cursor.sequence},${now})
+					ON CONFLICT (workspace_id,subject,membership_id) DO UPDATE
+					SET through_sequence=EXCLUDED.through_sequence,updated_at=EXCLUDED.updated_at
+					WHERE workspace_messenger_read_cursors.through_sequence<EXCLUDED.through_sequence
+				`;
+					// Keep the legacy internal-chat cursor in sync with the unified feed.
+					await tx.$executeRaw`
+					INSERT INTO crm_access.crm_chat_participants
+						(workspace_id,conversation_id,subject,membership_id,read_through_sequence,read_at)
+					SELECT ${actor.workspaceId}::uuid,${cursor.id}::uuid,${actor.subject},
+						${actor.membershipId}::uuid,m.sequence,${now}
+					FROM crm_access.workspace_messenger_entries e
+					JOIN crm_access.crm_chat_messages m ON m.id=e.internal_message_id AND m.workspace_id=e.workspace_id
+					WHERE e.workspace_id=${actor.workspaceId}::uuid AND e.sequence<=${cursor.sequence}
+					ORDER BY e.sequence DESC LIMIT 1
+					ON CONFLICT (conversation_id,subject) DO UPDATE
+					SET membership_id=EXCLUDED.membership_id,
+						read_through_sequence=EXCLUDED.read_through_sequence,read_at=EXCLUDED.read_at
+					WHERE crm_chat_participants.membership_id<>EXCLUDED.membership_id
+						OR crm_chat_participants.read_through_sequence<EXCLUDED.read_through_sequence
+				`;
+				}
+				if (cursors.length) await collaborationSignal(tx, actor.workspaceId);
+				return cursors.length;
+			},
+			{ isolationLevel: 'RepeatableRead' }
+		);
+		return { schemaVersion: 1, workspaceId: dto.workspaceId, updated };
+	}
+	async notifications(token: string | undefined, query: NotificationQueryDto) {
+		const actor = await this.actor(token, query.workspaceId);
+		const conversations = await this.visible(actor);
+		const info = new Map(conversations.map(row => [row.id, row]));
 		type Count = { total: bigint; unread_count: bigint };
 		type Row = { id: string; conversation_id: string; sequence: number; text: string; sender_name: string; created_at: Date; read_at: Date | null; unread: boolean; kind: string };
-		const [summary] = await this.prisma.$queryRaw<Count[]>`${source}
+		const [summary] = await this.prisma.$queryRaw<Count[]>`${this.notificationSource(actor)}
 			SELECT count(*) AS total,count(*) FILTER (WHERE unread) AS unread_count FROM received`;
-		const rows = await this.prisma.$queryRaw<Row[]>`${source}
+		const rows = await this.prisma.$queryRaw<Row[]>`${this.notificationSource(actor)}
 			SELECT id,conversation_id,sequence,text,sender_name,created_at,read_at,unread,kind
 			FROM received ${query.unreadOnly ? Prisma.sql`WHERE unread` : Prisma.empty}
 			ORDER BY created_at DESC,id DESC

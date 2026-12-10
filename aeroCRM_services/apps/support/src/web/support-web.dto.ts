@@ -2,6 +2,8 @@ import { Transform, Type } from 'class-transformer';
 import {
 	ArrayMaxSize,
 	ArrayUnique,
+	Equals,
+	IsDateString,
 	IsArray,
 	IsBoolean,
 	IsEmail,
@@ -146,7 +148,19 @@ export class SupportNotificationSettingsDto extends SupportCommandDto {
 	@IsBoolean() clientEmailEnabled!: boolean;
 }
 
+export class SupportNotificationsReadAllDto {
+	@Equals(1) schemaVersion!: 1;
+	@IsUUID('4') workspaceId!: string;
+	@Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+	@IsDateString({ strict: true, strictSeparator: true })
+	throughAt!: string;
+}
+
 export class SupportNotificationsQuery extends SupportListDto {
+	@ValidateIf((_object, value) => value !== undefined)
+	@IsUUID('4')
+	workspaceId?: string;
+
 	@ValidateIf((_object, value) => value !== undefined)
 	@IsIn(['true', 'false'])
 	unreadOnly?: string;

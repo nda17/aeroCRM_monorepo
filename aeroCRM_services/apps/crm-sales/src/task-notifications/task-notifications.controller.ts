@@ -16,6 +16,7 @@ import {
 	type SalesRequest
 } from '../sales/sales-access';
 import {
+	TaskNotificationsReadAllDto,
 	TaskNotificationReadDto,
 	TaskNotificationsQuery
 } from './task-notifications.dto';
@@ -35,6 +36,19 @@ export class TaskNotificationsController {
 		return this.service.list(
 			request.salesAccess,
 			query,
+			request.headers.authorization!
+		);
+	}
+	@Put('read-all')
+	@SalesPermission('sales:read')
+	@Header('Cache-Control', 'no-store')
+	readAll(
+		@Body() dto: TaskNotificationsReadAllDto,
+		@Req() request: SalesRequest
+	) {
+		return this.service.readAll(
+			request.salesAccess,
+			dto,
 			request.headers.authorization!
 		);
 	}

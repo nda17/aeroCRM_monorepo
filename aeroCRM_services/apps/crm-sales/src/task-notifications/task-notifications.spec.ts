@@ -97,6 +97,41 @@ describe('Sales personal durable notification center', () => {
 		expect(sql(h.raw.mock.calls[1]).sql).toContain('n.read_at IS NULL');
 		expect(sql(h.raw.mock.calls[1]).values.slice(-2)).toEqual([1, 1]);
 	});
+	it('marks the entire authorized task snapshot through its availability cutoff', async () => {
+		const h = fixture();
+		const update = jest.fn().mockResolvedValue(37);
+		h.prisma.$executeRaw = update;
+		await expect(
+			h.service.readAll(
+				access,
+				{
+					workspaceId: access.workspaceId,
+					actorMembershipId: null,
+					throughAt: now.toISOString()
+				},
+				'Bearer fixture'
+			)
+		).resolves.toEqual({
+			schemaVersion: 1,
+			workspaceId: access.workspaceId,
+			updated: 37
+		});
+		const query = sql(update.mock.calls[0]);
+		expect(query.sql).toContain('n.created_at<=');
+		expect(query.sql).toContain('n.available_at <=');
+		expect(query.sql).toContain('n.read_at IS NULL');
+		expect(query.sql).toContain(
+			'n.recipient_membership_id IS NOT DISTINCT FROM'
+		);
+		expect(
+			query.values.filter((value) => value instanceof Date && +value === +now)
+		).toHaveLength(2);
+		expect(h.actors.verify).toHaveBeenCalledWith(
+			'Bearer fixture',
+			access,
+			null
+		);
+	});
 	it('uses current binding and epoch, active task and linked deal scope for both rows and count', () => {
 		for (const dataScope of ['ALL', 'TEAM', 'OWN'] as const) {
 			const fragment = taskNotificationVisibility(
