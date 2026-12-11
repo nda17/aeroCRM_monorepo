@@ -6,6 +6,8 @@ RUN apt-get update \
 
 FROM base AS build
 
+ENV CHECKPOINT_DISABLE=1
+
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
