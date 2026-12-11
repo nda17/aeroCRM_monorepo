@@ -1348,12 +1348,27 @@ jobs:
   backend-images:
     needs: backend-plan
     if: needs.backend-plan.outputs.has_builds == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.backend-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build exact-SHA backend image with the hosted runner Docker
+        id: build
+        env:
+          APP: ${{ matrix.app }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image="aerocrm/$APP:$SHA"
+          docker build --platform linux/amd64 --provenance=false --sbom=false \
+            --file "aeroCRM_services/apps/$APP/Dockerfile" \
+            --build-arg APP_REVISION="$SHA" --tag "$image" "aeroCRM_services/apps/$APP"
+          rootfs=$(docker image inspect --format '{{json .RootFS.Layers}}' "$image")
+          echo "rootfs=$rootfs" >> "$GITHUB_OUTPUT"
+          docker image save "$image" | gzip -1 > "$RUNNER_TEMP/backend-image-transfer.tar.gz"
+          docker image rm "$image"
       - name: Match the production Docker Engine and image store
         uses: docker/setup-docker-action@v5
         with:
@@ -1365,13 +1380,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: backend-plan
-      - name: Build selected exact-SHA backend image and record compressed archive identity
+      - name: Verify the imported backend image and record compressed archive identity
         env:
           APP: ${{ matrix.app }}
           SHA: ${{ github.sha }}
+          BUILT_ROOTFS: ${{ steps.build.outputs.rootfs }}
         run: |
           set -euo pipefail
-          docker build --platform linux/amd64 --provenance=false --sbom=false --file "aeroCRM_services/apps/$APP/Dockerfile" --build-arg APP_REVISION="$SHA" --tag "aerocrm/$APP:$SHA" "aeroCRM_services/apps/$APP"
+          transfer="$RUNNER_TEMP/backend-image-transfer.tar.gz"
+          docker image load --input "$transfer"
+          imported_rootfs=$(docker image inspect --format '{{json .RootFS.Layers}}' "aerocrm/$APP:$SHA")
+          if [ -z "$BUILT_ROOTFS" ] || [ "$imported_rootfs" != "$BUILT_ROOTFS" ]; then
+            echo 'Imported backend image layers differ from the exact-SHA build' >&2
+            exit 1
+          fi
+          rm -- "$transfer"
           docker save "aerocrm/$APP:$SHA" | gzip -1 > "$APP.tar.gz"
           node .github/scripts/backend-manifest.mjs record backend-plan.json "$APP"
           docker image rm "aerocrm/$APP:$SHA"
