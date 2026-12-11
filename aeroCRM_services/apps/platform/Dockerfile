@@ -17,7 +17,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-RUN pnpm prisma:generate \
+RUN DEBUG=prisma:cli:bin,prisma:cli:checkpoint timeout -k 10 120 node node_modules/prisma/build/index.js generate --schema prisma/schema.prisma \
 	&& pnpm build \
 	&& pnpm prune --prod
 

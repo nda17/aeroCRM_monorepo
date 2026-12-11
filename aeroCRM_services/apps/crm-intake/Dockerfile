@@ -25,10 +25,10 @@ COPY package.json pnpm-lock.yaml tsconfig.json tsconfig.build.json ./
 COPY prisma ./prisma
 COPY src ./src
 
-RUN pnpm run prisma:generate \
+RUN DEBUG=prisma:cli:bin,prisma:cli:checkpoint timeout -k 10 120 node node_modules/prisma/build/index.js generate --schema prisma/schema.prisma \
 	&& pnpm run build \
 	&& pnpm prune --prod --ignore-scripts \
-	&& pnpm run prisma:generate
+	&& DEBUG=prisma:cli:bin,prisma:cli:checkpoint timeout -k 10 120 node node_modules/prisma/build/index.js generate --schema prisma/schema.prisma || exit $?
 
 FROM base AS runtime
 
